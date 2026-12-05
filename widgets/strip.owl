@@ -42,6 +42,231 @@ strip "Панель задач" {
     Image { src: I + name + ".svg"; size: sz; tint: c }
   }
 
+  source rec = android.recent
+  source ag = android.agents
+
+  state startPins = [] persist
+  state view = "home"
+  state startPage = 0
+  state q = ""
+  state focusSearch = false
+  state startMenu = ""
+  state powerOpen = false
+
+  let defaults = d.apps.filter(a => a.kind == "android" && a.profile == null).sortBy(a => -(a.score ?? 0)).take(18).map(a => a.key)
+  let pinKeys = len(startPins) > 0 ? startPins : defaults
+  let startPinApps = pinKeys.map(k => first(get(byKey, k, []))).filter(a => a != null)
+  let visiblePinKeys = startPinApps.map(a => a.key)
+  let pages = max(1, ceil(len(startPinApps) / 18))
+  let pg = clamp(startPage, 0, pages - 1)
+  let pageApps = startPinApps.drop(pg * 18).take(18)
+  let recent = (rec ?? []).filter(a => a.key != "o:start11.owl")
+
+  let typed = trim(q)
+  let searching = typed != ""
+  let searchable = d.apps.filter(a => a.key != "o:start11.owl")
+  let hits = searching ? rank(searchable, typed) : []
+  let best = first(hits)
+  let rest = hits.drop(1)
+
+  let sorted = d.apps.filter(a => a.profile == null && a.key != "o:start11.owl").sortBy(a => lower(a.name))
+  let groups = entries(groupBy(sorted, a => upper(sub(a.name, 0, 1))))
+  let allRows = flatten(groups.map(g => flatten([[{key: "h:" + g.key, letter: g.key}], g.value.map(a => {key: "a:" + a.key, app: a})])))
+
+  component StartIcon(name, s = 20, c = foreground) {
+    Image { src: I + name + ".svg"; size: s; tint: c }
+  }
+
+  component AppImg(a, s = 40) {
+    Box {
+      size: s
+      align: center
+      if a.hasIcon {
+        Image { src: a.icon; size: s; radius: 8; label: a.label }
+      } else {
+        Box {
+          size: s; radius: 8; align: center; background: linear(0, 0, 1, 1, [#32A1F4, #0A5EC2])
+          Text { text: a.initials ?? upper(sub(a.name ?? "?", 0, 1)); font: F; fontSize: s * 0.36; color: white; bold: true; align: center }
+        }
+      }
+      if a.dot {
+        Box { size: s; align: topEnd; Box { size: 9; radius: 5; background: #4CC2FF; border: 1.5; borderColor: #191F2C } }
+      }
+    }
+  }
+
+  component PinCell(a) {
+    Column {
+      align: center
+      gap: 6
+      padding: [3, 8]
+      radius: 8
+      onTap: { haptic("light"); q = ""; view = "home"; startOpen = false; open(a.key) }
+      onLongPress: { haptic(); startMenu = a.key }
+      AppImg { a: a; s: 40 }
+      Text { text: a.name; font: F; fontSize: 11; align: center; maxLines: 1; fill: width; color: #EEF3FA }
+      Popup {
+        visible: startMenu == a.key
+        onDismiss: startMenu = ""
+        position: above
+        width: 260
+        gap: 2
+        background: #232834
+        border: 1
+        borderColor: alpha(#8FD3FF, 0.18)
+        radius: 10
+        padding: [6, 6]
+        let isPinned = contains(pinKeys, a.key)
+        Row {
+          fill: width; gap: 12; padding: [10, 9]; radius: 6; align: center
+          onTap: { startMenu = ""; haptic(); startPins = isPinned ? pinKeys.filter(k => k != a.key) : flatten([pinKeys, [a.key]]) }
+          StartIcon { name: isPinned ? "unpin" : "pin"; s: 17 }
+          Text { text: isPinned ? "Открепить от «Пуска»" : "Закрепить в «Пуске»"; font: F; fontSize: 13.5; weight: 1; maxLines: 1 }
+        }
+        let pinIndex = indexOf(visiblePinKeys, a.key)
+        for direction in [-1, 1] {
+          let nextIndex = pinIndex + direction
+          if pinIndex >= 0 && nextIndex >= 0 && nextIndex < len(visiblePinKeys) {
+            let neighbor = visiblePinKeys[nextIndex]
+            Row {
+              fill: width; gap: 12; padding: [10, 9]; radius: 6; align: center
+              onTap: {
+                startMenu = ""
+                haptic("light")
+                startPins = pinKeys.map(k => k == a.key ? neighbor : k == neighbor ? a.key : k)
+                startPage = floor(nextIndex / 18)
+              }
+              StartIcon { name: direction < 0 ? "chevleft" : "chevright"; s: 17 }
+              Text { text: direction < 0 ? "Переместить раньше" : "Переместить позже"; font: F; fontSize: 13.5; weight: 1 }
+            }
+          }
+        }
+        if contains(a.actions, "pin") {
+          Row {
+            fill: width; gap: 12; padding: [10, 9]; radius: 6; align: center
+            onTap: { startMenu = ""; appAction("pin", a.key) }
+            StartIcon { name: "home"; s: 17 }
+            Text { text: "На рабочий стол"; font: F; fontSize: 13.5; weight: 1 }
+          }
+        }
+        if contains(a.actions, "info") {
+          Row {
+            fill: width; gap: 12; padding: [10, 9]; radius: 6; align: center
+            onTap: { startMenu = ""; appAction("info", a.key) }
+            StartIcon { name: "info"; s: 17 }
+            Text { text: "Сведения о приложении"; font: F; fontSize: 13.5; weight: 1 }
+          }
+        }
+        if contains(a.actions, "uninstall") {
+          Spacer { height: 1; fill: width; background: alpha(white, 0.08) }
+          Row {
+            fill: width; gap: 12; padding: [10, 9]; radius: 6; align: center
+            onTap: { startMenu = ""; appAction("uninstall", a.key) }
+            StartIcon { name: "delete"; s: 17; c: #FF99A4 }
+            Text { text: "Удалить"; font: F; fontSize: 13.5; color: #FFB3BA; weight: 1 }
+          }
+        }
+      }
+    }
+  }
+
+  component RecentApp(r) {
+    let full = first(get(byKey, r.key, []))
+    Row {
+      gap: 10
+      padding: [10, 8]
+      radius: 8
+      align: center
+      background: alpha(white, 0.04)
+      border: 1
+      borderColor: alpha(white, 0.05)
+      onTap: { haptic("light"); q = ""; view = "home"; startOpen = false; open(r.key) }
+      if full != null && full.hasIcon {
+        Image { src: r.icon; size: 30; radius: 6 }
+      } else {
+        Box {
+          size: 30; radius: 6; align: center; background: linear(0, 0, 1, 1, [#32A1F4, #0A5EC2])
+          Text { text: upper(sub(r.name ?? "?", 0, 1)); font: F; fontSize: 12; bold: true; color: white; align: center }
+        }
+      }
+      Column {
+        weight: 1
+        gap: 0
+        let ago = r.last != null ? max(0, now - r.last) : null
+        Text { text: r.name; font: F; fontSize: 12.5; maxLines: 1 }
+        Text {
+          text: ago == null ? "Недавно" : ago < 60 ? "Только что" : ago < 3600 ? "${floor(ago / 60)} мин. назад" : ago < 86400 ? "${floor(ago / 3600)} ч назад" : ago < 172800 ? "Вчера в " + fmtTime(r.last, "HH:mm") : fmtTime(r.last, "d MMM")
+          font: F; fontSize: 10.5; color: #9AA7BE; maxLines: 1
+        }
+      }
+    }
+  }
+
+  component ListRow(a, sub = "") {
+    Row {
+      fill: width
+      gap: 12
+      padding: [10, 7]
+      radius: 7
+      align: center
+      onTap: { haptic("light"); q = ""; view = "home"; startOpen = false; open(a.key) }
+      onLongPress: { haptic(); startMenu = a.key }
+      AppImg { a: a; s: 30 }
+      Column {
+        weight: 1
+        gap: 0
+        Text { text: a.name; font: F; fontSize: 14; maxLines: 1 }
+        if sub != "" { Text { text: sub; font: F; fontSize: 11.5; color: #9AA7BE; maxLines: 1 } }
+      }
+      Popup {
+        visible: startMenu == a.key
+        onDismiss: startMenu = ""
+        position: above
+        width: 260
+        gap: 2
+        background: #232834
+        border: 1
+        borderColor: alpha(#8FD3FF, 0.18)
+        radius: 10
+        padding: [6, 6]
+        let isPinned = contains(pinKeys, a.key)
+        Row {
+          fill: width; gap: 12; padding: [10, 9]; radius: 6; align: center
+          onTap: { startMenu = ""; haptic(); startPins = isPinned ? pinKeys.filter(k => k != a.key) : flatten([pinKeys, [a.key]]) }
+          StartIcon { name: isPinned ? "unpin" : "pin"; s: 17 }
+          Text { text: isPinned ? "Открепить от «Пуска»" : "Закрепить в «Пуске»"; font: F; fontSize: 13.5; weight: 1; maxLines: 1 }
+        }
+        if contains(a.actions, "pin") {
+          Row {
+            fill: width; gap: 12; padding: [10, 9]; radius: 6; align: center
+            onTap: { startMenu = ""; appAction("pin", a.key) }
+            StartIcon { name: "home"; s: 17 }
+            Text { text: "На рабочий стол"; font: F; fontSize: 13.5; weight: 1 }
+          }
+        }
+        if contains(a.actions, "info") {
+          Row {
+            fill: width; gap: 12; padding: [10, 9]; radius: 6; align: center
+            onTap: { startMenu = ""; appAction("info", a.key) }
+            StartIcon { name: "info"; s: 17 }
+            Text { text: "Сведения о приложении"; font: F; fontSize: 13.5; weight: 1 }
+          }
+        }
+        if contains(a.actions, "uninstall") {
+          Spacer { height: 1; fill: width; background: alpha(white, 0.08) }
+          Row {
+            fill: width; gap: 12; padding: [10, 9]; radius: 6; align: center
+            onTap: { startMenu = ""; appAction("uninstall", a.key) }
+            StartIcon { name: "delete"; s: 17; c: #FF99A4 }
+            Text { text: "Удалить"; font: F; fontSize: 13.5; color: #FFB3BA; weight: 1 }
+          }
+        }
+      }
+    }
+  }
+
+  state startOpen = false
+
   // Настоящий логотип Windows 11: 4 ровных квадрата с фирменным диагональным синим градиентом.
   component Win11Logo(sz = 21) {
     Canvas {
@@ -53,6 +278,315 @@ strip "Панель задач" {
       rect(p + g, 0, p, p, radius: r, fill: linear(0, 0, sz, sz, [#6DD5FA, #0078D4]))
       rect(0, p + g, p, p, radius: r, fill: linear(0, 0, sz, sz, [#6DD5FA, #0078D4]))
       rect(p + g, p + g, p, p, radius: r, fill: linear(0, 0, sz, sz, [#6DD5FA, #0078D4]))
+    }
+  }
+
+  let startWidth = min(520, screenWidth - 32)
+
+  component StartPopup {
+    Popup {
+      visible: startOpen
+      onDismiss: { startOpen = false; q = ""; view = "home"; startMenu = ""; powerOpen = false; focusSearch = false }
+      position: above
+      width: startWidth
+      padding: 0
+      radius: 12
+      background: #20232B
+      border: 1
+      borderColor: alpha(white, 0.12)
+      Box {
+        fill: width
+        height: s.vertical ? 350 : 520
+        radius: 12
+        clip: true
+        Column {
+          fill: true
+          gap: 0
+
+          // Поиск в стиле Windows 11 (капсула с голубым акцентом)
+          Box {
+            fill: width
+            padding: [16, 16, 16, 10]
+            Row {
+              fill: width
+              height: 42
+              gap: 10
+              padding: [14, 0]
+              align: center
+              radius: 21
+              background: alpha(#121620, 0.88)
+              border: 1
+              borderColor: searching ? #4CC2FF : alpha(#8FD3FF, 0.16)
+              Box {
+                size: 24; align: center
+                onTap: focusSearch = true
+                StartIcon { name: "search"; s: 17; c: #4CC2FF }
+              }
+              Input {
+                weight: 1
+                text: q
+                placeholder: "Поиск приложений"
+                focus: focusSearch
+                font: F
+                underline: false
+                fontSize: 13.5
+                onChange: q = value
+                onSubmit: {
+                  let submitted = trim(value)
+                  if submitted != "" {
+                    let match = first(rank(searchable, submitted))
+                    if match != null {
+                      q = ""
+                      focusSearch = false
+                      view = "home"
+                      startOpen = false; open(match.key)
+                    }
+                  }
+                }
+              }
+              if q != "" {
+                Box { size: 28; align: center; radius: 14; background: alpha(white, 0.06); onTap: { haptic("light"); q = "" }; StartIcon { name: "dismiss"; s: 13; c: #D0D8E8 } }
+              }
+            }
+          }
+
+          if searching {
+            // Результаты поиска
+            Column {
+              weight: 1
+              fill: width
+              scroll: true
+              gap: 4
+              padding: [16, 4, 16, 10]
+              if best != null {
+                Text { text: "Лучшее соответствие"; font: F; fontSize: 12.5; bold: true; color: #B8C6DC; padding: [4, 6] }
+                Row {
+                  fill: width
+                  gap: 12
+                  padding: 14
+                  radius: 10
+                  align: center
+                  background: linear(0, 0, 1, 1, [alpha(#4CC2FF, 0.12), alpha(white, 0.04)])
+                  border: 1
+                  borderColor: alpha(#8FD3FF, 0.22)
+                  onTap: { haptic("light"); q = ""; view = "home"; startOpen = false; open(best.key) }
+                  AppImg { a: best; s: 46 }
+                  Column {
+                    weight: 1
+                    gap: 2
+                    Text { text: best.name; font: F; fontSize: 15.5; bold: true; maxLines: 1 }
+                    Text { text: best.kind == "linux" ? "Приложение Linux" : best.kind == "shortcut" ? "Ярлык" : "Приложение"; font: F; fontSize: 12; color: #9AA7BE }
+                  }
+                  Text {
+                    text: "Открыть"
+                    font: F; fontSize: 13; bold: true; color: #000000
+                    padding: [14, 7]; radius: 6; background: #4CC2FF
+                    onTap: { haptic("light"); q = ""; view = "home"; startOpen = false; open(best.key) }
+                  }
+                }
+              }
+              if best == null {
+                Text { text: "Приложения не найдены"; font: F; fontSize: 14; color: #B8C6DC; padding: [4, 10] }
+              }
+              if len(rest) > 0 {
+                Text { text: "Приложения"; font: F; fontSize: 12.5; bold: true; color: #B8C6DC; padding: [4, 10, 4, 4] }
+                for a in rest key a.key { ListRow { a: a; sub: a.kind == "linux" ? "Приложение Linux" : "Приложение" } }
+              }
+              Text { text: "Поиск в Интернете"; font: F; fontSize: 12.5; bold: true; color: #B8C6DC; padding: [4, 10, 4, 4] }
+              Row {
+                fill: width; gap: 12; padding: [10, 9]; radius: 7; align: center
+                background: alpha(white, 0.03)
+                onTap: { haptic("light"); q = ""; startOpen = false; url("https://www.bing.com/search?q=" + enc(typed)) }
+                Box { size: 30; align: center; StartIcon { name: "search"; s: 19; c: #4CC2FF } }
+                Text { spans: [typed, {text: " — искать в Интернете", color: #9AA7BE}]; font: F; fontSize: 13.5; weight: 1; maxLines: 1 }
+                StartIcon { name: "chevright"; s: 14; c: #9AA7BE }
+              }
+              if ag.default != null {
+                Row {
+                  fill: width; gap: 12; padding: [10, 9]; radius: 7; align: center
+                  background: alpha(white, 0.03)
+                  onTap: { haptic("light"); q = ""; startOpen = false; ask(typed) }
+                  Box { size: 30; align: center; Image { src: ag.default.icon; size: 24 } }
+                  Text { spans: ["Спросить ", {text: ag.default.name, bold: true}, ": " + typed]; font: F; fontSize: 13.5; weight: 1; maxLines: 1 }
+                }
+              }
+            }
+          } else if view == "all" || view == "recent" {
+            Row {
+              fill: width
+              padding: [22, 6, 18, 10]
+              align: center
+              Text { text: view == "recent" ? "Недавние приложения" : "Все приложения"; font: F; fontSize: 15; bold: true; weight: 1 }
+              Row {
+                gap: 6; padding: [10, 6]; radius: 6; align: center
+                background: alpha(white, 0.07); border: 1; borderColor: alpha(white, 0.10)
+                onTap: { haptic("light"); view = "home" }
+                StartIcon { name: "chevleft"; s: 12 }
+                Text { text: "Назад"; font: F; fontSize: 12.5 }
+              }
+            }
+            Column {
+              weight: 1
+              fill: width
+              lazy: true
+              gap: 0
+              padding: [16, 0, 16, 8]
+              if view == "recent" {
+                for r in recent key r.key { RecentApp { r: r } }
+              }
+              for r in (view == "all" ? allRows : []) key r.key {
+                if r.letter != null {
+                  Box { padding: [10, 10, 10, 4]; Text { text: r.letter; font: F; fontSize: 13.5; bold: true; color: #4CC2FF } }
+                } else {
+                  ListRow { a: r.app }
+                }
+              }
+            }
+          } else {
+            Column {
+              weight: 1; fill: width; scroll: true; clip: true
+              // Закреплено
+              Row {
+                fill: width
+                padding: [22, 6, 18, 8]
+                align: center
+                gap: 8
+                Text { text: "Закреплено"; font: F; fontSize: 14.5; bold: true; weight: 1 }
+                if pages > 1 {
+                  Row {
+                    gap: 4; align: center
+                    Box {
+                      size: 26; radius: 6; align: center; background: alpha(white, 0.06); border: 1; borderColor: alpha(white, 0.08)
+                      onTap: { haptic("light"); startPage = max(pg - 1, 0) }
+                      StartIcon { name: "chevleft"; s: 12; c: pg > 0 ? foreground : muted }
+                    }
+                    Text { text: "${pg + 1}/${pages}"; font: F; fontSize: 11.5; color: #9AA7BE }
+                    Box {
+                      size: 26; radius: 6; align: center; background: alpha(white, 0.06); border: 1; borderColor: alpha(white, 0.08)
+                      onTap: { haptic("light"); startPage = min(pg + 1, pages - 1) }
+                      StartIcon { name: "chevright"; s: 12; c: pg < pages - 1 ? foreground : muted }
+                    }
+                  }
+                }
+                Row {
+                  gap: 6; padding: [10, 6]; radius: 6; align: center
+                  background: alpha(white, 0.07); border: 1; borderColor: alpha(white, 0.10)
+                  onTap: { haptic("light"); view = "all" }
+                  Text { text: "Все приложения"; font: F; fontSize: 12.5 }
+                  StartIcon { name: "chevright"; s: 12 }
+                }
+              }
+              Box {
+                fill: width
+                padding: [12, 0, 12, 0]
+                Grid {
+                  fill: width
+                  columns: 6
+                  gap: 4
+                  for a in pageApps key a.key { PinCell { a: a } }
+                }
+              }
+
+              Spacer { height: 8 }
+
+              // Рекомендуем
+              Row {
+                fill: width
+                padding: [22, 10, 18, 6]
+                align: center
+                Text { text: "Рекомендуем"; font: F; fontSize: 14.5; bold: true; weight: 1 }
+                if len(recent) > 6 {
+                  Row {
+                    gap: 6; padding: [10, 6]; radius: 6; align: center
+                    background: alpha(white, 0.07); border: 1; borderColor: alpha(white, 0.10)
+                    onTap: { haptic("light"); view = "recent" }
+                    Text { text: "Дополнительно"; font: F; fontSize: 12.5 }
+                    StartIcon { name: "chevright"; s: 12 }
+                  }
+                }
+              }
+              Grid {
+                fill: width
+                columns: 2
+                gap: 6
+                padding: [16, 0, 16, 14]
+                for r in recent.take(6) key r.key {
+                  RecentApp { r: r }
+                }
+              }
+            }          }
+
+          // Нижняя панель с аватаром и питанием
+          Spacer { height: 1; fill: width; background: alpha(#8FD3FF, 0.10) }
+          Row {
+            fill: width
+            height: 60
+            padding: [20, 0, 16, 0]
+            gap: 6
+            align: center
+            background: alpha(#121722, 0.88)
+            Row {
+              gap: 10
+              align: center
+              padding: [8, 6]
+              radius: 8
+              weight: 1
+              onTap: { haptic("light"); startOpen = false; launcher("settings") }
+              Box {
+                size: 32; radius: 16; align: center
+                background: linear(0, 0, 1, 1, [#4CC2FF, #0078D4])
+                StartIcon { name: "person"; s: 18; c: #FFFFFF }
+              }
+              Text { text: "Пользователь"; font: F; fontSize: 13; bold: true }
+            }
+            Box {
+              size: 38; radius: 6; align: center
+              onTap: { haptic("light"); startOpen = false; launcher("style") }
+              StartIcon { name: "palette"; s: 17 }
+            }
+            Box {
+              size: 38; radius: 6; align: center
+              onTap: { haptic("light"); startOpen = false; launcher("settings") }
+              StartIcon { name: "settings"; s: 17 }
+            }
+            Box {
+              size: 38; radius: 6; align: center
+              onTap: { haptic("light"); powerOpen = true }
+              StartIcon { name: "power"; s: 17 }
+              Popup {
+                visible: powerOpen
+                onDismiss: powerOpen = false
+                position: above
+                width: 240
+                background: #232834
+                border: 1
+                borderColor: alpha(#8FD3FF, 0.18)
+                radius: 10
+                padding: [6, 6]
+                gap: 2
+                Row { fill: width; gap: 12; padding: [10, 9]; radius: 6; align: center; onTap: { powerOpen = false; startOpen = false; launcher("settings") }; StartIcon { name: "settings"; s: 17 }; Text { text: "Параметры"; font: F; fontSize: 13.5 } }
+                Row { fill: width; gap: 12; padding: [10, 9]; radius: 6; align: center; onTap: { powerOpen = false; startOpen = false; launcher("style") }; StartIcon { name: "palette"; s: 17 }; Text { text: "Персонализация"; font: F; fontSize: 13.5 } }
+                Row { fill: width; gap: 12; padding: [10, 9]; radius: 6; align: center; onTap: { powerOpen = false; startOpen = false; launcher("store") }; StartIcon { name: "store"; s: 17 }; Text { text: "Microsoft Store"; font: F; fontSize: 13.5 } }
+                Row { fill: width; gap: 12; padding: [10, 9]; radius: 6; align: center; onTap: { powerOpen = false; startOpen = false; terminal("bash") }; StartIcon { name: "terminal"; s: 17 }; Text { text: "Терминал"; font: F; fontSize: 13.5 } }
+                Spacer { height: 1; fill: width; background: alpha(white, 0.08) }
+                Row { fill: width; gap: 12; padding: [10, 9]; radius: 6; align: center; onTap: { powerOpen = false; startOpen = false }; StartIcon { name: "power"; s: 17; c: #FF99A4 }; Text { text: "Закрыть «Пуск»"; font: F; fontSize: 13.5; color: #FFB3BA } }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+
+  component StartButton(iconSize = 21) {
+    Box {
+      width: 38; height: 40; align: center; radius: 4
+      onTap: {
+        haptic("light")
+        startOpen = !startOpen
+      }
+      Win11Logo { sz: iconSize }
+      if s.vertical { StartPopup { } }
     }
   }
 
@@ -223,7 +757,7 @@ strip "Панель задач" {
       border: 1
       borderColor: alpha(white, 0.09)
       radius: 6
-      Box { size: 38; align: center; radius: 4; onTap: { haptic("light"); open("o:start11.owl") }; Win11Logo { sz: 20 } }
+      StartButton { iconSize: 20 }
       Box { size: 36; align: center; radius: 4; onTap: { haptic("light"); launcher("page:0") }; WidgetsGlyph { sz: 17 } }
       for e in shown key e.app.key { TaskBtn { a: e.app; isOpen: e.open; active: e.app.key == topKey; pinnedHere: e.pinned } }
     }
@@ -237,6 +771,15 @@ strip "Панель задач" {
       clip: true
       frost: 42
       background: alpha(#1C2029, 0.90)
+      align: top
+
+      if startOpen {
+        Box {
+          width: startWidth
+          height: 1
+          StartPopup { }
+        }
+      }
 
       // Только тонкая верхняя световая кромка 1 dp, как на реальной панели задач Windows 11
       Canvas {
@@ -275,11 +818,7 @@ strip "Панель задач" {
           gap: 2
 
           // Чистый логотип Windows 11 — без рамки и без подложки
-          Box {
-            width: 36; height: 40; align: center; radius: 4
-            onTap: { haptic("light"); open("o:start11.owl") }
-            Win11Logo { sz: 21 }
-          }
+          StartButton { }
 
           if screenWidth >= 340 && len(shown) <= 3 {
             for e in shown key e.app.key { TaskBtn { a: e.app; isOpen: e.open; active: e.app.key == topKey; pinnedHere: e.pinned } }

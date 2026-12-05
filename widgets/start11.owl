@@ -1,4 +1,4 @@
-app "Пуск" {
+panel "Пуск" {
   // Меню «Пуск» Windows 11 (Fluent Acrylic / Mica):
   // - Стеклянная карточка с синим акцентом Mica и верхним бликом
   // - Поиск с синей подсветкой фокуса
@@ -6,10 +6,19 @@ app "Пуск" {
   // - Нижняя панель с аватаром, персонализацией, параметрами и меню питания
   meta { description: "Windows 11 Fluent Start menu"; version: "2.0"; license: "MIT"; category: "system"; owl: 29 }
 
-  title: ""
-  back: searching || view != "home"
-  onBack: {
-    if searching { q = "" } else { view = "home" }
+  opacity: 0.24
+  keyboard: false
+  enter: best != null ? "Открыть" : ""
+  onSubmit: {
+    let submitted = trim(value)
+    if submitted != "" {
+      let match = first(rank(searchable, submitted))
+      if match != null {
+        q = ""
+        view = "home"
+        open(match.key)
+      }
+    }
   }
 
   source d = android.drawer
@@ -37,7 +46,7 @@ app "Пуск" {
   let pageApps = pinApps.drop(pg * 18).take(18)
   let recent = (rec ?? []).filter(a => a.key != "o:start11.owl")
 
-  let typed = trim(q)
+  let typed = trim(q != "" ? q : query)
   let searching = typed != ""
   let searchable = d.apps.filter(a => a.key != "o:start11.owl")
   let hits = searching ? rank(searchable, typed) : []
@@ -243,15 +252,17 @@ app "Пуск" {
   Column {
     fill: true
     gap: 0
-    padding: searching ? 0 : [8, 8, 8, 6]
+    padding: [8, 8, 8, 6]
+    align: center
 
-    Spacer { height: searching ? 0 : 52 }
+    if !searching { Spacer { weight: 1 } }
 
-    // Акриловая Mica-карточка «Пуск»
+    // Карточка меню над рабочим столом.
     Box {
-      fill: width
-      weight: 1
-      radius: searching ? 0 : 14
+      width: min(520, screenWidth - 16)
+      height: searching ? null : clamp(screenHeight - 40, 300, 620)
+      weight: searching ? 1 : 0
+      radius: 14
       clip: true
       frost: 48
       background: alpha(#20232B, 0.94)

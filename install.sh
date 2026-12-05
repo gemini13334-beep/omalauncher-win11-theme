@@ -20,6 +20,6 @@ copy_file() {
 for source in widgets/*.owl win11-icons/*.svg win11-settings-ctl.py; do
   copy_file "$source" "$launcher_dir/$source" "omalauncher/$source"
 done
-copy_file themes/windows-11/colors.toml "$theme_dir/colors.toml" omarchy/themes/windows-11/colors.toml
+copy_file colors.toml "$theme_dir/colors.toml" omarchy/themes/windows-11/colors.toml
 copy_file style.toml "$launcher_dir/style/style.toml" omalauncher/style/style.toml
 printf '%s\n' 'Тема установлена. Как включить отдельную страницу виджетов, описано в README.'
