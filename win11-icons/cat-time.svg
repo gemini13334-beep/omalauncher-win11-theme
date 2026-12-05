@@ -1,0 +1,5 @@
+<svg width="24" height="24" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+<defs><linearGradient id="t1" x1="3" y1="3" x2="21" y2="21" gradientUnits="userSpaceOnUse"><stop stop-color="#64D2FF"/><stop offset="1" stop-color="#0078D4"/></linearGradient></defs>
+<circle cx="12" cy="12" r="9.2" fill="url(#t1)"/>
+<path d="M12 6.8v5.4l3.7 2.2" stroke="#FFFFFF" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

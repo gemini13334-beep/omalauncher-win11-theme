@@ -1,0 +1,1798 @@
+app "Параметры" {
+  // «Параметры» Windows 11 (1 в 1, тёмная тема Mica / Fluent UI 3):
+  // - Главная с миниатюрой устройства и живыми обоями, статусом Wi-Fi и Центра обновления,
+  //   карточками «Рекомендуемые параметры», «Хранилище», «Персонализация вашего устройства», «Bluetooth»
+  // - Боковая панель навигации NavigationView с профилем, живым поиском параметров и 10 разделами Windows 11
+  // - Реальное управление стилем, темами, обоями, Mica/прозрачностью, жестами, звуком, «Не беспокоить»,
+  //   приложениями, ИИ-агентами, разрешениями, устройствами Omarchy и обновлениями системы
+  meta { description: "Windows 11 Settings 1:1"; version: "1.0"; license: "MIT"; category: "system"; owl: 29 }
+
+  title: ""
+  edge: true
+  statusBar: true
+
+  icon: """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+    <defs>
+      <linearGradient id="bg" x1="0" y1="0" x2="256" y2="256" gradientUnits="userSpaceOnUse">
+        <stop offset="0%" stop-color="#1E2738"/>
+        <stop offset="100%" stop-color="#111622"/>
+      </linearGradient>
+      <linearGradient id="gear" x1="-86" y1="-86" x2="86" y2="86" gradientUnits="userSpaceOnUse">
+        <stop offset="0%" stop-color="#E6EFFA"/>
+        <stop offset="55%" stop-color="#A5B8CE"/>
+        <stop offset="100%" stop-color="#6B7E96"/>
+      </linearGradient>
+      <linearGradient id="ring" x1="-48" y1="-48" x2="48" y2="48" gradientUnits="userSpaceOnUse">
+        <stop offset="0%" stop-color="#76DAFF"/>
+        <stop offset="100%" stop-color="#0078D4"/>
+      </linearGradient>
+    </defs>
+    <rect width="256" height="256" rx="56" fill="url(#bg)"/>
+    <g transform="translate(128,128)">
+      <g fill="url(#gear)">
+        <rect x="-18" y="-88" width="36" height="176" rx="12"/>
+        <rect x="-18" y="-88" width="36" height="176" rx="12" transform="rotate(45)"/>
+        <rect x="-18" y="-88" width="36" height="176" rx="12" transform="rotate(90)"/>
+        <rect x="-18" y="-88" width="36" height="176" rx="12" transform="rotate(135)"/>
+        <circle r="69"/>
+      </g>
+      <circle r="48" fill="url(#ring)"/>
+      <circle r="27" fill="#182030"/>
+    </g>
+  </svg>"""
+
+  source cfg = cmd("python3 ~/.config/omalauncher/win11-settings-ctl.py status") every 30s json
+  source startTab = file("~/.cache/omalauncher/win11-settings-tab") optional
+  source dev = android.device
+  source sys = android.system every 5s
+  source bat = android.battery
+  source pwr = android.power every 5s
+  source md = android.modes
+  source vol = android.volume
+  source sim = android.sim
+  source net = android.network every 2s
+  source n = android.notifications
+  source d = android.drawer
+  source ag = android.agents
+  source alarm = android.alarm
+  source cal = android.calendar
+  source here = android.location
+  source pods = android.airpods
+  source now = clock every 5s
+
+  state tab = "home"
+  state sub = ""
+  state navOpen = false
+  state searchOpen = false
+  state q = ""
+  state appQ = ""
+  state renameOpen = false
+  state renameVal = ""
+  state copiedToast = false
+  state checkingUpd = false
+  state rxRate = 0
+  state txRate = 0
+
+  on startTab first {
+    let t = trim(value ?? "")
+    if t != "" {
+      tab = t
+      sub = ""
+      navOpen = false
+      run("rm -f ~/.cache/omalauncher/win11-settings-tab")
+    }
+  }
+  on startTab {
+    let t = trim(value ?? "")
+    if t != "" {
+      tab = t
+      sub = ""
+      navOpen = false
+      run("rm -f ~/.cache/omalauncher/win11-settings-tab")
+    }
+  }
+
+  on net {
+    if old != null && value.rx >= old.rx && value.uptime > old.uptime {
+      let dt = value.uptime - old.uptime
+      rxRate = (value.rx - old.rx) / dt
+      txRate = (value.tx - old.tx) / dt
+    }
+  }
+
+  back: navOpen || searchOpen || renameOpen || sub != "" || tab != "home"
+  onBack: {
+    if renameOpen {
+      renameOpen = false
+    } else if navOpen {
+      navOpen = false
+    } else if searchOpen {
+      searchOpen = false
+      q = ""
+    } else if sub != "" {
+      sub = ""
+    } else if tab != "home" {
+      tab = "home"
+    }
+  }
+
+  let I = "~/.config/omalauncher/win11-icons/"
+  let F = "sans"
+  let st = cfg.style ?? {}
+  let bgPath = cfg.bgPath ?? ""
+  let themes = cfg.themes ?? []
+  let bgs = cfg.backgrounds ?? []
+  let panels = cfg.panels ?? []
+  let devices = cfg.devices ?? []
+  let folders = cfg.folders ?? []
+  let upd = cfg.update ?? {}
+  let userName = cfg.userName ?? "Пользователь"
+
+  let memTotal = sys.memory.total ?? 0
+  let memUsed = sys.memory.used ?? 0
+  let memPct = memTotal > 0 ? clamp(round(memUsed / memTotal * 100), 0, 100) : 0
+  let stoTotal = sys.storage.total ?? 0
+  let stoUsed = sys.storage.used ?? 0
+  let stoFree = sys.storage.free ?? 0
+  let stoPct = stoTotal > 0 ? clamp(round(stoUsed / stoTotal * 100), 0, 100) : 0
+
+  let outName = vol.output.name ?? (vol.output.type == "bluetooth" ? "Bluetooth" : vol.output.type == "wired" ? "Наушники" : vol.output.type == "usb" ? "USB-аудио" : "Динамики")
+  let outText = vol.output.battery != null ? "${outName} · ${vol.output.battery}%" : outName
+
+  let curThemeObj = first(themes.filter(t => t.id == (st.theme ?? "windows-11")))
+  let curThemeName = curThemeObj != null ? curThemeObj.name : (st.theme ?? "Windows 11")
+  let upPanelObj = first(panels.filter(p => p.file == (st.swipeUp ?? "start11.owl")))
+  let downPanelObj = first(panels.filter(p => p.file == (st.swipeDown ?? "win11-panel.owl")))
+  let upPanelName = upPanelObj != null ? upPanelObj.name : (st.swipeUp ?? "Пуск")
+  let downPanelName = st.swipeDown == "none" ? "Выключено" : (downPanelObj != null ? downPanelObj.name : (st.swipeDown ?? "Центр управления"))
+
+  let navItems = [
+    {id: "home", name: "Главная", icon: "cat-home"},
+    {id: "system", name: "Система", icon: "cat-system"},
+    {id: "bluetooth", name: "Bluetooth и устройства", icon: "cat-bluetooth"},
+    {id: "network", name: "Сеть и Интернет", icon: "cat-network"},
+    {id: "personalize", name: "Персонализация", icon: "cat-personalize"},
+    {id: "apps", name: "Приложения", icon: "cat-apps"},
+    {id: "accounts", name: "Учётные записи", icon: "cat-accounts"},
+    {id: "time", name: "Время и язык", icon: "cat-time"},
+    {id: "privacy", name: "Конфиденциальность и безопасность", icon: "cat-privacy"},
+    {id: "update", name: "Центр обновления Windows", icon: "cat-update"}
+  ]
+
+  let tabTitle = tab == "home" ? "Главная"
+    : tab == "system" ? "Система"
+    : tab == "bluetooth" ? "Bluetooth и устройства"
+    : tab == "network" ? "Сеть и Интернет"
+    : tab == "personalize" ? "Персонализация"
+    : tab == "apps" ? "Приложения"
+    : tab == "accounts" ? "Учётные записи"
+    : tab == "time" ? "Время и язык"
+    : tab == "privacy" ? "Конфиденциальность и безопасность"
+    : "Центр обновления Windows"
+
+  let subTitle = sub == "display" ? "Дисплей"
+    : sub == "sound" ? "Звук"
+    : sub == "notifications" ? "Уведомления"
+    : sub == "battery" ? "Питание и батарея"
+    : sub == "storage" ? "Память"
+    : sub == "about" ? "О системе"
+    : ""
+
+  let searchCatalog = [
+    {title: "Дисплей и яркость", desc: "Система › Дисплей", icon: "display", tab: "system", sub: "display"},
+    {title: "Звук и громкость", desc: "Система › Звук", icon: "speaker", tab: "system", sub: "sound"},
+    {title: "Уведомления и Не беспокоить", desc: "Система › Уведомления", icon: "bell", tab: "system", sub: "notifications"},
+    {title: "Питание и батарея", desc: "Система › Питание и батарея", icon: "battery", tab: "system", sub: "battery"},
+    {title: "Память и хранилище", desc: "Система › Память", icon: "storage", tab: "system", sub: "storage"},
+    {title: "О системе и характеристики", desc: "Система › О системе", icon: "info", tab: "system", sub: "about"},
+    {title: "Bluetooth и аудиоустройства", desc: "Bluetooth и устройства", icon: "bluetooth", tab: "bluetooth", sub: ""},
+    {title: "Подключённые устройства Omarchy", desc: "Bluetooth и устройства", icon: "cast", tab: "bluetooth", sub: ""},
+    {title: "Wi-Fi, мобильная сеть и режим полёта", desc: "Сеть и Интернет", icon: "wifi", tab: "network", sub: ""},
+    {title: "Темы, обои и эффект Mica", desc: "Персонализация", icon: "palette", tab: "personalize", sub: ""},
+    {title: "Панель задач, жесты и рабочий стол", desc: "Персонализация", icon: "gesture", tab: "personalize", sub: ""},
+    {title: "Установленные приложения и пакеты", desc: "Приложения", icon: "apps", tab: "apps", sub: ""},
+    {title: "ИИ-агенты и учётная запись", desc: "Учётные записи", icon: "person", tab: "accounts", sub: ""},
+    {title: "Дата, время, часовой пояс и язык", desc: "Время и язык", icon: "clock", tab: "time", sub: ""},
+    {title: "Разрешения, геолокация и защита", desc: "Конфиденциальность и безопасность", icon: "shield", tab: "privacy", sub: ""},
+    {title: "Обновления системы и Linux", desc: "Центр обновления Windows", icon: "update", tab: "update", sub: ""}
+  ]
+
+  let qLow = lower(trim(q))
+  let searchHits = qLow == "" ? [] : searchCatalog.filter(s => contains(lower(s.title), qLow) || contains(lower(s.desc), qLow))
+
+  let allApps = (d.apps ?? []).filter(a => a.profile == null)
+  let appQLow = lower(trim(appQ))
+  let shownApps = (appQLow == "" ? allApps : allApps.filter(a => contains(lower(a.name ?? ""), appQLow))).take(60)
+  let updatesTotal = (d.updates ?? 0) + (upd.pending ?? 0)
+
+  let dndLevels = [
+    {level: "all", name: "Выключено", desc: "Разрешить все уведомления и звуки"},
+    {level: "priority", name: "Только важные", desc: "Избранные контакты и будильники"},
+    {level: "alarms", name: "Только будильники", desc: "Отключить звонки и сообщения"},
+    {level: "none", name: "Полная тишина", desc: "Отключить абсолютно все звуки"}
+  ]
+
+  // === Fluent UI Components ===
+  component Icon(name, sz = 18, c = #F0F0F0) {
+    Image { src: I + name + ".svg"; size: sz; tint: c }
+  }
+
+  component CatIcon(name, sz = 19) {
+    Image { src: I + name + ".svg"; size: sz }
+  }
+
+  // Точный переключатель WinUI 3 ToggleSwitch (40x20, синий с чёрным бегунком при Вкл.)
+  component WinToggle(on, showLabel = true) {
+    Row {
+      gap: 10
+      align: center
+      if showLabel {
+        Text { text: on ? "Вкл." : "Откл."; font: F; fontSize: 12.5; color: #D4D4D4 }
+      }
+      Box {
+        width: 40
+        height: 20
+        radius: 10
+        background: on ? #4CC2FF : transparent
+        border: on ? 0 : 1.5
+        borderColor: #9A9A9A
+        padding: [4, 0]
+        align: on ? "end" : "start"
+        Box {
+          size: 12
+          radius: 6
+          background: on ? #000000 : #CECECE
+        }
+      }
+    }
+  }
+
+  // Фирменная карточка параметра Windows 11 (SettingsCard)
+  component WinCard(icon, label, desc = "", rightText = "", chevron = true, iconColor = #F0F0F0) {
+    Row {
+      fill: width
+      padding: [15, 13]
+      gap: 14
+      align: center
+      radius: 6
+      background: #2B2B2B
+      border: 1
+      borderColor: alpha(white, 0.065)
+      Box {
+        size: 24
+        align: center
+        Icon { name: icon; sz: 19; c: iconColor }
+      }
+      Column {
+        weight: 1
+        gap: 1
+        Text { text: label; font: F; fontSize: 13.5; color: #FFFFFF; maxLines: 1 }
+        if desc != "" {
+          Text { text: desc; font: F; fontSize: 11.5; color: #A6A6A6; maxLines: 2 }
+        }
+      }
+      if rightText != "" {
+        Text { text: rightText; font: F; fontSize: 12; color: #B8B8B8; maxLines: 1 }
+      }
+      if chevron {
+        Icon { name: "chevright"; sz: 14; c: #A6A6A6 }
+      }
+    }
+  }
+
+  // Строка внутри групповой карточки Home (как «Рекомендуемые параметры» в Windows 11)
+  component HomeListRow(icon, label, subText = "") {
+    Row {
+      fill: width
+      padding: [14, 11]
+      gap: 12
+      align: center
+      Icon { name: icon; sz: 17; c: #E6E6E6 }
+      Column {
+        weight: 1
+        gap: 1
+        Text { text: label; font: F; fontSize: 13; color: #FFFFFF; maxLines: 1 }
+        if subText != "" {
+          Text { text: subText; font: F; fontSize: 11; color: #A0A0A0; maxLines: 1 }
+        }
+      }
+      Icon { name: "chevright"; sz: 13; c: #A0A0A0 }
+    }
+  }
+
+  // Миниатюра монитора Windows 11 с живыми обоями и крошечной панелью задач
+  component DeviceMonitor(w = 88, h = 56) {
+    Box {
+      width: w
+      height: h
+      radius: 6
+      clip: true
+      background: #141923
+      border: 2
+      borderColor: #3F4654
+      if bgPath != "" {
+        Image { src: bgPath; fill: true; fit: cover }
+      } else {
+        Box { fill: true; background: linear(0, 0, 1, 1, [#0C4A9E, #0A1D3D]) }
+      }
+      // Крошечная панель задач внизу миниатюры — 1 в 1 как на экране «Главная» в Windows 11
+      Box {
+        fill: true
+        align: bottom
+        Box {
+          fill: width
+          height: 8
+          background: alpha(#181C24, 0.88)
+          align: center
+          Row {
+            gap: 2
+            align: center
+            Box { size: 4; radius: 1; background: #4CC2FF }
+            Box { size: 4; radius: 1; background: alpha(white, 0.75) }
+            Box { size: 4; radius: 1; background: alpha(white, 0.55) }
+          }
+        }
+      }
+    }
+  }
+
+  // Кнопка-пилюля выбора значения (WinUI Segmented / Chip)
+  component ChoicePill(label, active) {
+    Box {
+      padding: [12, 7]
+      radius: 5
+      background: active ? #4CC2FF : alpha(white, 0.06)
+      border: 1
+      borderColor: active ? #4CC2FF : alpha(white, 0.09)
+      Text { text: label; font: F; fontSize: 12.5; bold: active; color: active ? #000000 : #F0F0F0 }
+    }
+  }
+
+  // === Root Mica Window ===
+  Box {
+    fill: true
+    background: linear(0, 0, 0.45, 1, [#1E242E, #202020, #1F1F1F])
+
+    Column {
+      fill: true
+      gap: 0
+
+      // 1. Верхняя строка окна Windows 11 (Back + Hamburger + «Параметры» + Поиск + Закрыть)
+      Row {
+        fill: width
+        height: 46
+        padding: [8, 4, 8, 2]
+        gap: 4
+        align: center
+
+        Box {
+          width: 36; height: 34; radius: 5; align: center
+          background: (sub != "" || tab != "home") ? alpha(white, 0.05) : transparent
+          onTap: {
+            haptic("light")
+            if sub != "" { sub = "" } else if tab != "home" { tab = "home" }
+          }
+          Icon { name: "arrowleft"; sz: 16; c: (sub != "" || tab != "home") ? #FFFFFF : #6A6A6A }
+        }
+
+        Box {
+          width: 36; height: 34; radius: 5; align: center
+          onTap: { haptic("light"); navOpen = !navOpen; searchOpen = false }
+          Icon { name: "menu"; sz: 18; c: #FFFFFF }
+        }
+
+        Row {
+          gap: 8; align: center; padding: [4, 0]; weight: 1
+          Image { src: I + "app-settings.svg"; size: 18 }
+          Text { text: "Параметры"; font: F; fontSize: 13; color: #EAEAEA; maxLines: 1 }
+        }
+
+        Box {
+          width: 36; height: 34; radius: 5; align: center
+          background: searchOpen ? alpha(#4CC2FF, 0.18) : transparent
+          onTap: { haptic("light"); searchOpen = !searchOpen; if !searchOpen { q = "" } }
+          Icon { name: "search"; sz: 16; c: searchOpen ? #4CC2FF : #E0E0E0 }
+        }
+
+        Box {
+          width: 36; height: 34; radius: 5; align: center
+          onTap: { haptic("light"); close() }
+          Icon { name: "dismiss"; sz: 15; c: #D8D8D8 }
+        }
+      }
+
+      // Быстрый поиск по параметрам (открывается иконкой лупы в шапке)
+      if searchOpen {
+        Column {
+          fill: width
+          padding: [16, 4, 16, 8]
+          gap: 6
+          Box {
+            fill: width
+            radius: 5
+            clip: true
+            background: #2B2B2B
+            border: 1
+            borderColor: alpha(white, 0.10)
+            Column {
+              fill: width; gap: 0
+              Row {
+                fill: width; height: 38; padding: [12, 0]; gap: 8; align: center
+                Input {
+                  weight: 1
+                  text: q
+                  placeholder: "Найти параметр"
+                  font: F
+                  fontSize: 13.5
+                  underline: false
+                  focus: true
+                  onChange: q = value
+                }
+                if q != "" {
+                  Box { size: 24; align: center; onTap: q = ""; Icon { name: "dismiss"; sz: 12; c: #A6A6A6 } }
+                } else {
+                  Icon { name: "search"; sz: 15; c: #A6A6A6 }
+                }
+              }
+              Spacer { height: 2; fill: width; background: #4CC2FF }
+            }
+          }
+          if len(searchHits) > 0 {
+            Column {
+              fill: width; gap: 3; padding: [4, 4]; radius: 7; background: #262626; border: 1; borderColor: alpha(white, 0.08)
+              for h in searchHits.take(6) {
+                Row {
+                  fill: width; padding: [10, 9]; gap: 10; radius: 5; align: center
+                  onTap: { haptic("light"); tab = h.tab; sub = h.sub; searchOpen = false; q = "" }
+                  Icon { name: h.icon; sz: 16; c: #4CC2FF }
+                  Column {
+                    weight: 1; gap: 0
+                    Text { text: h.title; font: F; fontSize: 13; color: #FFFFFF; maxLines: 1 }
+                    Text { text: h.desc; font: F; fontSize: 11; color: #A0A0A0; maxLines: 1 }
+                  }
+                  Icon { name: "chevright"; sz: 12; c: #8E8E8E }
+                }
+              }
+            }
+          } else if qLow != "" {
+            Text { text: "Ничего не найдено по запросу «${trim(q)}»"; font: F; fontSize: 12.5; color: #A0A0A0; padding: [4, 6] }
+          }
+        }
+      }
+
+      // 2. Прокручиваемое содержимое активного раздела
+      Column {
+        weight: 1
+        fill: width
+        scroll: true
+        gap: 8
+        padding: [16, 6, 16, 12]
+
+        // Заголовок раздела / хлебные крошки WinUI 3 BreadcrumbBar
+        if sub == "" {
+          Text { text: tabTitle; font: F; fontSize: 26; fontWeight: 600; color: #FFFFFF; padding: [0, 2, 0, 6] }
+        } else {
+          Row {
+            fill: width; gap: 8; align: center; padding: [0, 2, 0, 6]
+            Text { text: tabTitle; font: F; fontSize: 20; fontWeight: 600; color: #9E9E9E; onTap: { haptic("light"); sub = "" } }
+            Icon { name: "chevright"; sz: 15; c: #808080 }
+            Text { text: subTitle; font: F; fontSize: 20; fontWeight: 600; color: #FFFFFF; weight: 1; maxLines: 1 }
+          }
+        }
+
+        // ============================================================
+        // РАЗДЕЛ 1: ГЛАВНАЯ (Windows 11 23H2 / 24H2 Settings Home 1:1)
+        // ============================================================
+        if tab == "home" {
+          // Шапка устройства (монитор с живыми обоями + модель + статус Wi-Fi и Обновлений)
+          Column {
+            fill: width
+            gap: 12
+            padding: [0, 2, 0, 6]
+
+            Row {
+              fill: width
+              gap: 14
+              align: center
+              Box { onTap: { haptic("light"); tab = "system"; sub = "about" }; DeviceMonitor { w: 94; h: 58 } }
+              Column {
+                weight: 1
+                gap: 2
+                Text { text: dev.model ?? "Устройство"; font: F; fontSize: 18; fontWeight: 600; color: #FFFFFF; maxLines: 1 }
+                Text { text: "${dev.maker ?? ""} · Android ${dev.android ?? ""}"; font: F; fontSize: 12; color: #A6A6A6; maxLines: 1 }
+                Row {
+                  gap: 12; padding: [0, 3, 0, 0]
+                  Text {
+                    text: "Переименовать"
+                    font: F; fontSize: 12.5; color: #4CC2FF
+                    onTap: { haptic("light"); renameVal = userName; renameOpen = true }
+                  }
+                  Text {
+                    text: "О системе"
+                    font: F; fontSize: 12.5; color: #4CC2FF
+                    onTap: { haptic("light"); tab = "system"; sub = "about" }
+                  }
+                }
+              }
+            }
+
+            // Два компактных бейджа статуса рядом (Wi-Fi и Центр обновления Windows — 1 в 1 с Win11 Home!)
+            Row {
+              fill: width
+              gap: 8
+              Row {
+                weight: 1; gap: 10; padding: [12, 10]; radius: 6; align: center
+                background: #2B2B2B; border: 1; borderColor: alpha(white, 0.065)
+                onTap: { haptic("light"); tab = "network"; sub = "" }
+                Icon { name: md.airplane ? "airplane" : "wifi"; sz: 18; c: md.wifi == true ? #4CC2FF : #A6A6A6 }
+                Column {
+                  weight: 1; gap: 0
+                  Text { text: md.airplane ? "В самолёте" : "Wi-Fi"; font: F; fontSize: 12.5; bold: true; color: #FFFFFF; maxLines: 1 }
+                  Text { text: md.wifi == true ? "Подключено" : (sim.data == true ? (sim.carrier ?? "Моб. сеть") : "Отключено"); font: F; fontSize: 11; color: #A6A6A6; maxLines: 1 }
+                }
+              }
+              Row {
+                weight: 1; gap: 10; padding: [12, 10]; radius: 6; align: center
+                background: #2B2B2B; border: 1; borderColor: alpha(white, 0.065)
+                onTap: { haptic("light"); tab = "update"; sub = "" }
+                Icon { name: updatesTotal > 0 ? "update" : "check"; sz: 18; c: updatesTotal > 0 ? #4CC2FF : #6CCB5F }
+                Column {
+                  weight: 1; gap: 0
+                  Text { text: "Обновление"; font: F; fontSize: 12.5; bold: true; color: #FFFFFF; maxLines: 1 }
+                  Text { text: updatesTotal > 0 ? "Доступно: ${updatesTotal}" : "Всё актуально"; font: F; fontSize: 11; color: #A6A6A6; maxLines: 1 }
+                }
+              }
+            }
+          }
+
+          // Карточка 1: Рекомендуемые параметры (точная групповая карточка Win11 Home)
+          Column {
+            fill: width; gap: 0; radius: 8; clip: true
+            background: #2B2B2B; border: 1; borderColor: alpha(white, 0.065)
+            Column {
+              fill: width; padding: [16, 14, 16, 10]; gap: 2
+              Text { text: "Рекомендуемые параметры"; font: F; fontSize: 15; fontWeight: 600; color: #FFFFFF }
+              Text { text: "Недавние и часто используемые параметры"; font: F; fontSize: 12; color: #A6A6A6 }
+            }
+            Spacer { height: 1; fill: width; background: alpha(white, 0.06) }
+            Box { fill: width; onTap: { haptic("light"); tab = "system"; sub = "display" }; HomeListRow { icon: "display"; label: "Дисплей"; subText: "Яркость, углы, сетка и панели" } }
+            Spacer { height: 1; fill: width; background: alpha(white, 0.06) }
+            Box { fill: width; onTap: { haptic("light"); tab = "system"; sub = "sound" }; HomeListRow { icon: "speaker"; label: "Звук"; subText: "${outText} · Громкость ${vol.muted ? 0 : (vol.level ?? 0)}%" } }
+            Spacer { height: 1; fill: width; background: alpha(white, 0.06) }
+            Box { fill: width; onTap: { haptic("light"); tab = "personalize"; sub = "" }; HomeListRow { icon: "gesture"; label: "Жесты и панель задач"; subText: "Вверх: ${upPanelName} · Вниз: ${downPanelName}" } }
+            Spacer { height: 1; fill: width; background: alpha(white, 0.06) }
+            Box { fill: width; onTap: { haptic("light"); tab = "accounts"; sub = "" }; HomeListRow { icon: "person"; label: "ИИ-агенты"; subText: ag.default != null ? "По умолчанию: ${ag.default.name}" : "Выбрать агента" } }
+          }
+
+          // Карточка 2: Персонализация вашего устройства (4 живые миниатюры тем + эффект Mica)
+          Column {
+            fill: width; gap: 0; radius: 8; clip: true
+            background: #2B2B2B; border: 1; borderColor: alpha(white, 0.065)
+            Column {
+              fill: width; padding: [16, 14, 16, 12]; gap: 10
+              Row {
+                fill: width; align: center
+                Column {
+                  weight: 1; gap: 2
+                  Text { text: "Персонализация вашего устройства"; font: F; fontSize: 15; fontWeight: 600; color: #FFFFFF }
+                  Text { text: "Текущая тема: ${curThemeName}"; font: F; fontSize: 12; color: #A6A6A6 }
+                }
+                Text {
+                  text: "Все темы ›"
+                  font: F; fontSize: 12; color: #4CC2FF
+                  onTap: { haptic("light"); tab = "personalize"; sub = "" }
+                }
+              }
+
+              Grid {
+                fill: width
+                columns: 4
+                gap: 8
+                for th in themes.take(4) {
+                  let activeTh = th.id == (st.theme ?? "windows-11")
+                  Column {
+                    fill: width; gap: 4; align: center
+                    onTap: { haptic("light"); run("python3 ~/.config/omalauncher/win11-settings-ctl.py set theme ${sh(th.id)}") }
+                    Box {
+                      fill: width; height: 50; radius: 6; clip: true
+                      background: th.bg
+                      border: activeTh ? 2 : 1
+                      borderColor: activeTh ? #4CC2FF : alpha(white, 0.14)
+                      if (th.bgPath ?? "") != "" {
+                        Image { src: th.bgPath; fill: true; fit: cover }
+                      }
+                      // Миниатюрное окно внутри превью темы (как в Windows 11 Personalization!)
+                      Box {
+                        fill: true; padding: [6, 8, 12, 10]; align: bottomStart
+                        Box {
+                          fill: true; radius: 3; background: alpha(th.surface, 0.92); border: 1; borderColor: alpha(th.accent, 0.65)
+                          Box { fill: true; padding: 3; align: topEnd; Box { width: 10; height: 3; radius: 1.5; background: th.accent } }
+                        }
+                      }
+                    }
+                    Text { text: th.name; font: F; fontSize: 10.5; color: activeTh ? #4CC2FF : #C8C8C8; maxLines: 1; align: center; fill: width }
+                  }
+                }
+              }
+            }
+            Spacer { height: 1; fill: width; background: alpha(white, 0.06) }
+            Row {
+              fill: width; padding: [16, 12]; align: center; gap: 10
+              onTap: { haptic("light"); run("python3 ~/.config/omalauncher/win11-settings-ctl.py set widgets.frost ${st.frost == true ? "false" : "true"}") }
+              Column {
+                weight: 1; gap: 1
+                Text { text: "Эффект слюды (Mica)"; font: F; fontSize: 13; color: #FFFFFF }
+                Text { text: "Размытие фона и прозрачность окон"; font: F; fontSize: 11; color: #A0A0A0 }
+              }
+              WinToggle { on: st.frost == true }
+            }
+          }
+
+          // Карточка 3: Хранилище и память (в стиле карточки OneDrive / Хранилище в Win11 Home)
+          Column {
+            fill: width; gap: 10; padding: 16; radius: 8
+            background: #2B2B2B; border: 1; borderColor: alpha(white, 0.065)
+            Row {
+              fill: width; align: center; gap: 10
+              Icon { name: "cloud"; sz: 20; c: #4CC2FF }
+              Text { text: "Хранилище и память"; font: F; fontSize: 15; fontWeight: 600; color: #FFFFFF; weight: 1 }
+              Text { text: "${stoPct}%"; font: F; fontSize: 12.5; bold: true; color: #4CC2FF }
+            }
+            Progress { value: stoPct; max: 100; fill: width; height: 5; radius: 3; color: stoPct > 90 ? #FF99A4 : #4CC2FF; track: #3F3F3F }
+            Text {
+              text: "Занято ${fmtBytes(stoUsed)} из ${fmtBytes(stoTotal)} · Свободно ${fmtBytes(stoFree)}"
+              font: F; fontSize: 12; color: #C2C2C2
+            }
+            Text {
+              text: "ОЗУ: ${fmtBytes(memUsed)} из ${fmtBytes(memTotal)} (${memPct}%) · Пакеты Linux: ${cfg.pkgCount ?? 0}"
+              font: F; fontSize: 11.5; color: #9E9E9E
+            }
+            Row {
+              gap: 8; padding: [0, 2, 0, 0]
+              Box {
+                padding: [13, 7]; radius: 5; background: alpha(white, 0.07); border: 1; borderColor: alpha(white, 0.10)
+                onTap: { haptic("light"); tab = "system"; sub = "storage" }
+                Text { text: "Управление памятью"; font: F; fontSize: 12.5; color: #FFFFFF }
+              }
+            }
+          }
+
+          // Карточка 4: Bluetooth и устройства (Win11 Home)
+          Column {
+            fill: width; gap: 10; padding: 16; radius: 8
+            background: #2B2B2B; border: 1; borderColor: alpha(white, 0.065)
+            Row {
+              fill: width; align: center; gap: 10
+              Icon { name: "bluetooth"; sz: 19; c: #4CC2FF }
+              Column {
+                weight: 1; gap: 1
+                Text { text: "Bluetooth и устройства"; font: F; fontSize: 15; fontWeight: 600; color: #FFFFFF }
+                Text { text: md.bluetooth == true ? "Включён · ${outText}" : "Отключён · ${outText}"; font: F; fontSize: 12; color: #A6A6A6; maxLines: 1 }
+              }
+            }
+            Row {
+              gap: 8
+              Box {
+                padding: [14, 7]; radius: 5; background: #4CC2FF
+                onTap: { haptic("light"); settings("bluetooth") }
+                Text { text: "Добавить устройство"; font: F; fontSize: 12.5; bold: true; color: #000000 }
+              }
+              Box {
+                padding: [13, 7]; radius: 5; background: alpha(white, 0.07); border: 1; borderColor: alpha(white, 0.10)
+                onTap: { haptic("light"); tab = "bluetooth"; sub = "" }
+                Text { text: "Просмотреть все"; font: F; fontSize: 12.5; color: #FFFFFF }
+              }
+            }
+          }
+
+          // Быстрый доступ ко всем разделам Windows 11 + системным настройкам лаунчера и Android
+          Text { text: "Все разделы"; font: F; fontSize: 13; fontWeight: 600; color: #C8C8C8; padding: [2, 6, 0, 2] }
+          Grid {
+            fill: width
+            columns: 2
+            gap: 6
+            for nav in navItems.drop(1) {
+              Row {
+                fill: width; gap: 10; padding: [12, 11]; radius: 6; align: center
+                background: #2B2B2B; border: 1; borderColor: alpha(white, 0.065)
+                onTap: { haptic("light"); tab = nav.id; sub = "" }
+                CatIcon { name: nav.icon; sz: 20 }
+                Text { text: nav.name; font: F; fontSize: 12; color: #FFFFFF; weight: 1; maxLines: 2 }
+              }
+            }
+          }
+
+          // Ссылки на встроенные настройки лаунчера и Android (чтобы ничего из оригинала не потерялось)
+          Text { text: "Дополнительно"; font: F; fontSize: 13; fontWeight: 600; color: #C8C8C8; padding: [2, 6, 0, 2] }
+          Box { fill: width; onTap: { haptic("light"); launcher("settings") }; WinCard { icon: "settings"; label: "Настройки omalauncher"; desc: "Язык, Linux, лицензии, разрешения и журнал обновлений" } }
+          Box { fill: width; onTap: { haptic("light"); androidApp("com.android.settings") }; WinCard { icon: "external"; label: "Настройки Android"; desc: "Системные настройки телефона" } }
+        }
+
+        // ============================================================
+        // РАЗДЕЛ 2: СИСТЕМА (+ 6 подразделов 1:1 Windows 11)
+        // ============================================================
+        if tab == "system" && sub == "" {
+          // Баннер устройства сверху страницы «Система»
+          Row {
+            fill: width; gap: 14; padding: [14, 14]; radius: 8; align: center
+            background: #2B2B2B; border: 1; borderColor: alpha(white, 0.065)
+            onTap: { haptic("light"); sub = "about" }
+            DeviceMonitor { w: 78; h: 48 }
+            Column {
+              weight: 1; gap: 2
+              Text { text: dev.model ?? "Устройство"; font: F; fontSize: 16; fontWeight: 600; color: #FFFFFF; maxLines: 1 }
+              Text { text: "${sys.cpu.soc ?? dev.soc ?? ""} · ${fmtBytes(memTotal)} ОЗУ"; font: F; fontSize: 11.5; color: #A6A6A6; maxLines: 1 }
+            }
+            Icon { name: "chevright"; sz: 14; c: #A6A6A6 }
+          }
+
+          Box { fill: width; onTap: { haptic("light"); sub = "display" }; WinCard { icon: "display"; label: "Дисплей"; desc: "Яркость (${md.brightness ?? 50}%), ${sys.display.width ?? 0}×${sys.display.height ?? 0} · ${round(sys.display.hz ?? 60)} Гц, масштаб и углы" } }
+          Box { fill: width; onTap: { haptic("light"); sub = "sound" }; WinCard { icon: "speaker"; label: "Звук"; desc: "Уровни громкости, устройство вывода (${outName})" } }
+          Box { fill: width; onTap: { haptic("light"); sub = "notifications" }; WinCard { icon: "bell"; label: "Уведомления и фокусировка"; desc: md.dnd == true ? "Не беспокоить включён · Уведомлений: ${n.count ?? 0}" : "Оповещения приложений · Уведомлений: ${n.count ?? 0}" } }
+          Box { fill: width; onTap: { haptic("light"); sub = "battery" }; WinCard { icon: bat.charging ? "charging" : "battery"; label: "Питание и батарея"; desc: "${bat.level ?? 0}% · ${bat.charging ? "Зарядка" : "От батареи"}${md.saver == true ? " · Экономия заряда" : ""}" } }
+          Box { fill: width; onTap: { haptic("light"); sub = "storage" }; WinCard { icon: "storage"; label: "Память"; desc: "Использовано ${fmtBytes(stoUsed)} из ${fmtBytes(stoTotal)} (${stoPct}%)" } }
+          Box { fill: width; onTap: { haptic("light"); tab = "personalize"; sub = "" }; WinCard { icon: "gesture"; label: "Страницы и жесты"; desc: "${cfg.pagesCount ?? 2} стр. · Вверх: ${upPanelName} · Вниз: ${downPanelName}" } }
+          Box { fill: width; onTap: { haptic("light"); sub = "about" }; WinCard { icon: "info"; label: "О системе"; desc: "Характеристики устройства, Android ${dev.android ?? ""}, лаунчер ${sys.launcher ?? ""}" } }
+        }
+
+        // --- Система › Дисплей ---
+        if tab == "system" && sub == "display" {
+          Text { text: "Яркость и цвет"; font: F; fontSize: 13; fontWeight: 600; color: #C8C8C8; padding: [2, 4, 0, 2] }
+          Column {
+            fill: width; gap: 10; padding: 15; radius: 6; background: #2B2B2B; border: 1; borderColor: alpha(white, 0.065)
+            onTap: { haptic("light"); settings("display") }
+            Row {
+              fill: width; align: center; gap: 12
+              Icon { name: "sun"; sz: 19; c: #4CC2FF }
+              Column {
+                weight: 1; gap: 1
+                Text { text: "Яркость экрана"; font: F; fontSize: 13.5; color: #FFFFFF }
+                Text { text: md.autoBrightness == true ? "Автояркость включена · Нажмите для настройки" : "Нажмите, чтобы изменить яркость Android"; font: F; fontSize: 11.5; color: #A6A6A6 }
+              }
+              Text { text: "${md.brightness ?? 50}%"; font: F; fontSize: 13; bold: true; color: #4CC2FF }
+            }
+            Progress { value: md.brightness ?? 50; max: 100; fill: width; height: 5; radius: 3; color: #4CC2FF; track: #454545 }
+          }
+
+          Box { fill: width; onTap: { haptic("light"); settings("dark") }; WinCard { icon: "dark"; label: "Тёмная тема Android"; desc: md.dark == true ? "Включена в системе" : "Выключена в системе"; rightText: md.dark == true ? "Вкл." : "Откл." } }
+          Box { fill: width; onTap: { haptic("light"); settings("display") }; WinCard { icon: "rotate"; label: "Автоповорот экрана"; desc: "Ориентация дисплея"; rightText: md.rotate == true ? "Вкл." : "Откл." } }
+
+          Text { text: "Масштаб, углы и панели"; font: F; fontSize: 13; fontWeight: 600; color: #C8C8C8; padding: [2, 8, 0, 2] }
+          Column {
+            fill: width; gap: 10; padding: 15; radius: 6; background: #2B2B2B; border: 1; borderColor: alpha(white, 0.065)
+            Text { text: "Скругление углов окон"; font: F; fontSize: 13.5; color: #FFFFFF }
+            Row {
+              gap: 8
+              Box { onTap: { haptic("light"); run("python3 ~/.config/omalauncher/win11-settings-ctl.py set corners.scale 0") }; ChoicePill { label: "Острые (0)"; active: (st.corners ?? 1) == 0 } }
+              Box { onTap: { haptic("light"); run("python3 ~/.config/omalauncher/win11-settings-ctl.py set corners.scale 0.5") }; ChoicePill { label: "Мягкие (0.5)"; active: (st.corners ?? 1) == 0.5 } }
+              Box { onTap: { haptic("light"); run("python3 ~/.config/omalauncher/win11-settings-ctl.py set corners.scale 1") }; ChoicePill { label: "Windows 11 (1)"; active: (st.corners ?? 1) == 1 } }
+            }
+          }
+
+          Row {
+            fill: width; padding: [15, 13]; gap: 14; align: center; radius: 6
+            background: #2B2B2B; border: 1; borderColor: alpha(white, 0.065)
+            onTap: { haptic("light"); run("python3 ~/.config/omalauncher/win11-settings-ctl.py set status-bar.shown ${st.statusBar == true ? "false" : "true"}") }
+            Icon { name: "display"; sz: 19 }
+            Column {
+              weight: 1; gap: 1
+              Text { text: "Строка состояния Android"; font: F; fontSize: 13.5; color: #FFFFFF }
+              Text { text: "Показывать часы и значки сверху на рабочем столе"; font: F; fontSize: 11.5; color: #A6A6A6 }
+            }
+            WinToggle { on: st.statusBar == true }
+          }
+
+          Column {
+            fill: width; gap: 4; padding: 15; radius: 6; background: #2B2B2B; border: 1; borderColor: alpha(white, 0.065)
+            Text { text: "Параметры дисплея"; font: F; fontSize: 13.5; fontWeight: 600; color: #FFFFFF }
+            Text { text: "Разрешение: ${sys.display.width ?? 0} × ${sys.display.height ?? 0} пикс."; font: F; fontSize: 12; color: #B8B8B8 }
+            Text { text: "Частота обновления: ${round(sys.display.hz ?? 60)} Гц · Плотность: ${sys.display.dpi ?? 0} DPI"; font: F; fontSize: 12; color: #B8B8B8 }
+          }
+        }
+
+        // --- Система › Звук ---
+        if tab == "system" && sub == "sound" {
+          Text { text: "Вывод"; font: F; fontSize: 13; fontWeight: 600; color: #C8C8C8; padding: [2, 4, 0, 2] }
+          Box {
+            fill: width; onTap: { haptic("light"); settings("output") }
+            WinCard { icon: "headphones"; label: "Устройство вывода звука"; desc: "Нажмите, чтобы переключить динамики или наушники"; rightText: outText; iconColor: #4CC2FF }
+          }
+
+          Text { text: "Громкость"; font: F; fontSize: 13; fontWeight: 600; color: #C8C8C8; padding: [2, 8, 0, 2] }
+          // Мультимедиа
+          Column {
+            fill: width; gap: 6; padding: [15, 13]; radius: 6; background: #2B2B2B; border: 1; borderColor: alpha(white, 0.065)
+            Row {
+              fill: width; align: center; gap: 10
+              Box { size: 30; radius: 5; align: center; onTap: { haptic(); volume("toggle") }; Icon { name: vol.muted ? "mute" : "speaker"; sz: 18; c: #4CC2FF } }
+              Text { text: "Мультимедиа"; font: F; fontSize: 13.5; color: #FFFFFF; weight: 1 }
+              Text { text: "${vol.muted ? 0 : (vol.level ?? 0)}%"; font: F; fontSize: 12.5; color: #B8B8B8 }
+            }
+            Slider { fill: width; height: 28; value: vol.muted ? 0 : (vol.level ?? 0); min: 0; max: 100; live: true; color: #4CC2FF; track: #454545; onChange: volume(value, "media") }
+          }
+          // Звонок
+          Column {
+            fill: width; gap: 6; padding: [15, 13]; radius: 6; background: #2B2B2B; border: 1; borderColor: alpha(white, 0.065)
+            Row {
+              fill: width; align: center; gap: 10
+              Icon { name: "bell"; sz: 18; c: #E0E0E0 }
+              Text { text: "Звонок"; font: F; fontSize: 13.5; color: #FFFFFF; weight: 1 }
+              Text { text: "${vol.ring.level ?? 0}%"; font: F; fontSize: 12.5; color: #B8B8B8 }
+            }
+            Slider { fill: width; height: 28; value: vol.ring.level ?? 0; min: 0; max: 100; live: true; color: #4CC2FF; track: #454545; onChange: volume(value, "ring") }
+          }
+          // Уведомления
+          Column {
+            fill: width; gap: 6; padding: [15, 13]; radius: 6; background: #2B2B2B; border: 1; borderColor: alpha(white, 0.065)
+            Row {
+              fill: width; align: center; gap: 10
+              Icon { name: "bell"; sz: 18; c: #E0E0E0 }
+              Text { text: "Уведомления"; font: F; fontSize: 13.5; color: #FFFFFF; weight: 1 }
+              Text { text: "${vol.notification.level ?? 0}%"; font: F; fontSize: 12.5; color: #B8B8B8 }
+            }
+            Slider { fill: width; height: 28; value: vol.notification.level ?? 0; min: 0; max: 100; live: true; color: #4CC2FF; track: #454545; onChange: volume(value, "notification") }
+          }
+          // Будильник
+          Column {
+            fill: width; gap: 6; padding: [15, 13]; radius: 6; background: #2B2B2B; border: 1; borderColor: alpha(white, 0.065)
+            Row {
+              fill: width; align: center; gap: 10
+              Icon { name: "clock"; sz: 18; c: #E0E0E0 }
+              Text { text: "Будильник"; font: F; fontSize: 13.5; color: #FFFFFF; weight: 1 }
+              Text { text: "${vol.alarm.level ?? 0}%"; font: F; fontSize: 12.5; color: #B8B8B8 }
+            }
+            Slider { fill: width; height: 28; value: vol.alarm.level ?? 0; min: 0; max: 100; live: true; color: #4CC2FF; track: #454545; onChange: volume(value, "alarm") }
+          }
+
+          Box { fill: width; onTap: { haptic("light"); settings("sound") }; WinCard { icon: "settings"; label: "Дополнительные параметры звука"; desc: "Режим звонка: ${md.ringer ?? "обычный"} · Системные настройки Android" } }
+        }
+
+        // --- Система › Уведомления ---
+        if tab == "system" && sub == "notifications" {
+          Row {
+            fill: width; padding: [15, 13]; gap: 14; align: center; radius: 6
+            background: #2B2B2B; border: 1; borderColor: alpha(white, 0.065)
+            onTap: { haptic(); dnd("toggle") }
+            Icon { name: "moon"; sz: 19; c: md.dnd == true ? #4CC2FF : #F0F0F0 }
+            Column {
+              weight: 1; gap: 1
+              Text { text: "Не беспокоить"; font: F; fontSize: 13.5; color: #FFFFFF }
+              Text { text: "Отправлять уведомления прямо в центр уведомлений"; font: F; fontSize: 11.5; color: #A6A6A6 }
+            }
+            WinToggle { on: md.dnd == true }
+          }
+
+          Text { text: "Режим фокусировки"; font: F; fontSize: 13; fontWeight: 600; color: #C8C8C8; padding: [2, 6, 0, 2] }
+          for lv in dndLevels {
+            let sel = md.dndAllows == lv.level
+            Row {
+              fill: width; padding: [15, 12]; gap: 12; align: center; radius: 6
+              background: sel ? alpha(#4CC2FF, 0.12) : #2B2B2B
+              border: 1; borderColor: sel ? alpha(#4CC2FF, 0.45) : alpha(white, 0.065)
+              onTap: { haptic("light"); dnd(lv.level) }
+              Box {
+                size: 18; radius: 9; align: center
+                border: sel ? 5 : 1.5; borderColor: sel ? #4CC2FF : #8E8E8E
+                background: sel ? #000000 : transparent
+              }
+              Column {
+                weight: 1; gap: 1
+                Text { text: lv.name; font: F; fontSize: 13.5; color: #FFFFFF }
+                Text { text: lv.desc; font: F; fontSize: 11.5; color: #A6A6A6 }
+              }
+            }
+          }
+
+          Text { text: "Центр уведомлений"; font: F; fontSize: 13; fontWeight: 600; color: #C8C8C8; padding: [2, 6, 0, 2] }
+          Row {
+            fill: width; padding: [15, 13]; gap: 12; align: center; radius: 6
+            background: #2B2B2B; border: 1; borderColor: alpha(white, 0.065)
+            Icon { name: "bell"; sz: 19 }
+            Column {
+              weight: 1; gap: 1
+              Text { text: "Активных уведомлений: ${n.count ?? 0}"; font: F; fontSize: 13.5; color: #FFFFFF }
+              Text { text: n.available == true ? "Доступ к уведомлениям разрешён" : "Требуется доступ к уведомлениям"; font: F; fontSize: 11.5; color: #A6A6A6 }
+            }
+            if (n.count ?? 0) > 0 {
+              Box {
+                padding: [12, 6]; radius: 5; background: alpha(white, 0.08)
+                onTap: { haptic(); notification("clear") }
+                Text { text: "Очистить"; font: F; fontSize: 12; color: #FFFFFF }
+              }
+            }
+          }
+          Box { fill: width; onTap: { haptic("light"); settings("notifications") }; WinCard { icon: "settings"; label: "Настройки уведомлений Android"; desc: "Каналы и разрешения приложений" } }
+        }
+
+        // --- Система › Питание и батарея ---
+        if tab == "system" && sub == "battery" {
+          Column {
+            fill: width; gap: 10; padding: 16; radius: 8; background: #2B2B2B; border: 1; borderColor: alpha(white, 0.065)
+            Row {
+              fill: width; align: center; gap: 12
+              Icon { name: bat.charging ? "charging" : "battery"; sz: 28; c: bat.charging ? #6CCB5F : ((bat.level ?? 100) <= 15 ? #FF99A4 : #4CC2FF) }
+              Column {
+                weight: 1; gap: 1
+                Text { text: "${bat.level ?? 0}%"; font: F; fontSize: 28; fontWeight: 600; color: #FFFFFF }
+                Text {
+                  text: bat.charging
+                    ? (pwr.chargeTime != null && pwr.chargeTime > 0 ? "Зарядка · до 100% примерно ${fmtDuration(pwr.chargeTime)}" : "Подключено к питанию")
+                    : "Питание от батареи"
+                  font: F; fontSize: 12; color: #B8B8B8
+                }
+              }
+            }
+            Progress { value: bat.level ?? 0; max: 100; fill: width; height: 7; radius: 4; color: bat.charging ? #6CCB5F : ((bat.level ?? 100) <= 15 ? #FF99A4 : #4CC2FF); track: #454545 }
+          }
+
+          Grid {
+            fill: width; columns: 2; gap: 6
+            Column {
+              fill: width; padding: 14; radius: 6; gap: 2; background: #2B2B2B; border: 1; borderColor: alpha(white, 0.065)
+              Text { text: "Мощность"; font: F; fontSize: 11.5; color: #A6A6A6 }
+              Text { text: pwr.watts != null ? "${round(pwr.watts, 1)} Вт" : "—"; font: F; fontSize: 16; fontWeight: 600; color: #FFFFFF }
+              Text { text: pwr.current != null ? "${round(pwr.current)} мА" : ""; font: F; fontSize: 11; color: #9A9A9A }
+            }
+            Column {
+              fill: width; padding: 14; radius: 6; gap: 2; background: #2B2B2B; border: 1; borderColor: alpha(white, 0.065)
+              Text { text: "Температура"; font: F; fontSize: 11.5; color: #A6A6A6 }
+              Text { text: bat.temp != null ? "${round(bat.temp, 1)} °C" : "—"; font: F; fontSize: 16; fontWeight: 600; color: #FFFFFF }
+              Text { text: bat.voltage != null ? "${round(bat.voltage, 2)} В" : ""; font: F; fontSize: 11; color: #9A9A9A }
+            }
+          }
+
+          Box { fill: width; onTap: { haptic("light"); settings("battery") }; WinCard { icon: "saver"; label: "Экономия заряда"; desc: "Управление режимами питания Android"; rightText: md.saver == true ? "Вкл." : "Откл." } }
+          Column {
+            fill: width; gap: 4; padding: 15; radius: 6; background: #2B2B2B; border: 1; borderColor: alpha(white, 0.065)
+            Text { text: "Сведения о батарее"; font: F; fontSize: 13.5; fontWeight: 600; color: #FFFFFF }
+            Text { text: "Состояние: ${bat.health ?? "Хорошее"} · Тип: ${bat.technology ?? "Li-ion"}"; font: F; fontSize: 12; color: #B8B8B8 }
+            if pwr.charge != null { Text { text: "Текущий заряд: ${round(pwr.charge)} мАч"; font: F; fontSize: 12; color: #B8B8B8 } }
+          }
+        }
+
+        // --- Система › Память ---
+        if tab == "system" && sub == "storage" {
+          Column {
+            fill: width; gap: 10; padding: 16; radius: 8; background: #2B2B2B; border: 1; borderColor: alpha(white, 0.065)
+            Row {
+              fill: width; align: center; gap: 10
+              Icon { name: "storage"; sz: 22; c: #4CC2FF }
+              Column {
+                weight: 1; gap: 1
+                Text { text: "Внутренняя память"; font: F; fontSize: 15; fontWeight: 600; color: #FFFFFF }
+                Text { text: "Использовано ${fmtBytes(stoUsed)} из ${fmtBytes(stoTotal)}"; font: F; fontSize: 12; color: #A6A6A6 }
+              }
+              Text { text: "${stoPct}%"; font: F; fontSize: 15; fontWeight: 600; color: #4CC2FF }
+            }
+            Progress { value: stoPct; max: 100; fill: width; height: 7; radius: 4; color: #4CC2FF; track: #454545 }
+            Text { text: "Свободно: ${fmtBytes(stoFree)}"; font: F; fontSize: 12; color: #D0D0D0 }
+          }
+
+          Column {
+            fill: width; gap: 8; padding: 16; radius: 8; background: #2B2B2B; border: 1; borderColor: alpha(white, 0.065)
+            Row {
+              fill: width; align: center; gap: 10
+              Text { text: "Оперативная память (ОЗУ)"; font: F; fontSize: 14; fontWeight: 600; color: #FFFFFF; weight: 1 }
+              Text { text: "${memPct}%"; font: F; fontSize: 13; bold: true; color: #4CC2FF }
+            }
+            Progress { value: memPct; max: 100; fill: width; height: 6; radius: 3; color: #4CC2FF; track: #454545 }
+            Text { text: "Занято ${fmtBytes(memUsed)} из ${fmtBytes(memTotal)}"; font: F; fontSize: 12; color: #A6A6A6 }
+          }
+
+          Box { fill: width; onTap: { haptic("light"); run("omarchy-files ~") }; WinCard { icon: "folder"; label: "Проводник файлов Linux"; desc: "Открыть домашнюю папку (~)" } }
+          Box { fill: width; onTap: { haptic("light"); terminal("df -h; echo; read -n 1 -s -p 'Нажмите любую клавишу...'") }; WinCard { icon: "terminal"; label: "Диски в терминале (df -h)"; desc: "Подробная разбивка разделов" } }
+        }
+
+        // --- Система › О системе (1:1 Windows 11 About page) ---
+        if tab == "system" && sub == "about" {
+          Row {
+            fill: width; gap: 14; padding: 16; radius: 8; align: center
+            background: #2B2B2B; border: 1; borderColor: alpha(white, 0.065)
+            DeviceMonitor { w: 92; h: 58 }
+            Column {
+              weight: 1; gap: 2
+              Text { text: dev.model ?? "Устройство"; font: F; fontSize: 17; fontWeight: 600; color: #FFFFFF; maxLines: 1 }
+              Text { text: "${dev.maker ?? ""} · ${sys.cpu.soc ?? dev.soc ?? ""}"; font: F; fontSize: 12; color: #A6A6A6; maxLines: 1 }
+              Text { text: "Время работы: ${fmtDuration(sys.uptime ?? 0)}"; font: F; fontSize: 11.5; color: #9A9A9A }
+            }
+          }
+
+          // Характеристики устройства
+          Column {
+            fill: width; gap: 0; radius: 8; clip: true; background: #2B2B2B; border: 1; borderColor: alpha(white, 0.065)
+            Row {
+              fill: width; padding: [16, 13]; align: center
+              Text { text: "Характеристики устройства"; font: F; fontSize: 14.5; fontWeight: 600; color: #FFFFFF; weight: 1 }
+              Box {
+                padding: [11, 5]; radius: 5; background: alpha(white, 0.08); border: 1; borderColor: alpha(white, 0.10)
+                onTap: {
+                  haptic("light")
+                  copy("Устройство: ${dev.maker ?? ""} ${dev.model ?? ""}\nПроцессор: ${sys.cpu.soc ?? dev.soc ?? ""} (${sys.cpu.cores ?? 0} ядер)\nОЗУ: ${fmtBytes(memTotal)}\nОС: Android ${dev.android ?? ""} (SDK ${dev.sdk ?? ""})\nЛаунчер: omalauncher ${sys.launcher ?? ""}")
+                  copiedToast = true
+                }
+                Row { gap: 5; align: center; Icon { name: "copy"; sz: 13; c: #FFFFFF }; Text { text: copiedToast ? "Скопировано" : "Копировать"; font: F; fontSize: 12; color: #FFFFFF } }
+              }
+            }
+            Spacer { height: 1; fill: width; background: alpha(white, 0.06) }
+            Column {
+              fill: width; padding: [16, 12]; gap: 8
+              Row { fill: width; Text { text: "Имя устройства"; font: F; fontSize: 12.5; color: #A6A6A6; width: 145 }; Text { text: dev.model ?? "—"; font: F; fontSize: 12.5; color: #FFFFFF; weight: 1 } }
+              Row { fill: width; Text { text: "Производитель"; font: F; fontSize: 12.5; color: #A6A6A6; width: 145 }; Text { text: dev.maker ?? "—"; font: F; fontSize: 12.5; color: #FFFFFF; weight: 1 } }
+              Row { fill: width; Text { text: "Процессор"; font: F; fontSize: 12.5; color: #A6A6A6; width: 145 }; Text { text: "${sys.cpu.soc ?? dev.soc ?? "—"} (${sys.cpu.cores ?? 0} ядер)"; font: F; fontSize: 12.5; color: #FFFFFF; weight: 1 } }
+              Row { fill: width; Text { text: "Оперативная память"; font: F; fontSize: 12.5; color: #A6A6A6; width: 145 }; Text { text: "${fmtBytes(memTotal)} (доступно ${fmtBytes(sys.memory.available ?? 0)})"; font: F; fontSize: 12.5; color: #FFFFFF; weight: 1 } }
+              Row { fill: width; Text { text: "Архитектура"; font: F; fontSize: 12.5; color: #A6A6A6; width: 145 }; Text { text: sys.cpu.abi ?? "arm64-v8a"; font: F; fontSize: 12.5; color: #FFFFFF; weight: 1 } }
+            }
+          }
+
+          // Характеристики системы (в стиле «Характеристики Windows»)
+          Column {
+            fill: width; gap: 0; radius: 8; clip: true; background: #2B2B2B; border: 1; borderColor: alpha(white, 0.065)
+            Box { fill: width; padding: [16, 13]; Text { text: "Характеристики системы"; font: F; fontSize: 14.5; fontWeight: 600; color: #FFFFFF } }
+            Spacer { height: 1; fill: width; background: alpha(white, 0.06) }
+            Column {
+              fill: width; padding: [16, 12]; gap: 8
+              Row { fill: width; Text { text: "Оформление"; font: F; fontSize: 12.5; color: #A6A6A6; width: 145 }; Text { text: "Windows 11 Fluent (${curThemeName})"; font: F; fontSize: 12.5; color: #FFFFFF; weight: 1 } }
+              Row { fill: width; Text { text: "Версия лаунчера"; font: F; fontSize: 12.5; color: #A6A6A6; width: 145 }; Text { text: "omalauncher ${sys.launcher ?? "—"}"; font: F; fontSize: 12.5; color: #FFFFFF; weight: 1 } }
+              Row { fill: width; Text { text: "Android"; font: F; fontSize: 12.5; color: #A6A6A6; width: 145 }; Text { text: "${dev.android ?? "—"} (SDK ${dev.sdk ?? "—"})"; font: F; fontSize: 12.5; color: #FFFFFF; weight: 1 } }
+              Row { fill: width; Text { text: "Патч безопасности"; font: F; fontSize: 12.5; color: #A6A6A6; width: 145 }; Text { text: sys.patch ?? "—"; font: F; fontSize: 12.5; color: #FFFFFF; weight: 1 } }
+              Row { fill: width; Text { text: "Ядро Linux"; font: F; fontSize: 12.5; color: #A6A6A6; width: 145 }; Text { text: sys.kernel ?? "—"; font: F; fontSize: 12.5; color: #FFFFFF; weight: 1; maxLines: 2 } }
+            }
+          }
+        }
+
+        // ============================================================
+        // РАЗДЕЛ 3: BLUETOOTH И УСТРОЙСТВА
+        // ============================================================
+        if tab == "bluetooth" {
+          // Крупная верхняя карточка «Добавить устройство» как в Windows 11
+          Column {
+            fill: width; gap: 12; padding: 16; radius: 8; background: #2B2B2B; border: 1; borderColor: alpha(white, 0.065)
+            Row {
+              fill: width; align: center; gap: 12
+              Icon { name: "bluetooth"; sz: 24; c: #4CC2FF }
+              Column {
+                weight: 1; gap: 1
+                Text { text: "Bluetooth"; font: F; fontSize: 15; fontWeight: 600; color: #FFFFFF }
+                Text { text: md.bluetooth == true ? "Включён · Обнаружение устройств доступно" : "Выключен"; font: F; fontSize: 12; color: #A6A6A6 }
+              }
+              Text { text: md.bluetooth == true ? "Вкл." : "Откл."; font: F; fontSize: 12.5; bold: true; color: md.bluetooth == true ? #4CC2FF : #9A9A9A }
+            }
+            Box {
+              fill: width; padding: [0, 9]; radius: 5; background: #4CC2FF; align: center
+              onTap: { haptic("light"); settings("bluetooth") }
+              Text { text: "+ Добавить устройство"; font: F; fontSize: 13; bold: true; color: #000000; align: center }
+            }
+          }
+
+          Box { fill: width; onTap: { haptic("light"); settings("output") }; WinCard { icon: "headphones"; label: "Аудиовыход"; desc: "Активное устройство воспроизведения"; rightText: outText; iconColor: #4CC2FF } }
+
+          if pods.connected == true {
+            Column {
+              fill: width; gap: 10; padding: 15; radius: 6; background: #2B2B2B; border: 1; borderColor: alpha(white, 0.065)
+              Text { text: pods.name ?? "AirPods"; font: F; fontSize: 14; fontWeight: 600; color: #FFFFFF }
+              Row {
+                gap: 6
+                for m in (pods.modes ?? []) {
+                  Box { onTap: { haptic("light"); airpods(m) }; ChoicePill { label: m == "anc" ? "Шумоподавление" : m == "transparency" ? "Прозрачность" : m == "adaptive" ? "Адаптивный" : "Выкл."; active: pods.mode == m } }
+                }
+              }
+            }
+          }
+
+          Text { text: "Подключённые устройства Omarchy"; font: F; fontSize: 13; fontWeight: 600; color: #C8C8C8; padding: [2, 6, 0, 2] }
+          Column {
+            fill: width; gap: 10; padding: 15; radius: 6; background: #2B2B2B; border: 1; borderColor: alpha(white, 0.065)
+            if len(devices) == 0 {
+              Text { text: "Нет подключённых компьютеров или телефонов Omarchy"; font: F; fontSize: 12.5; color: #A6A6A6 }
+            } else {
+              for dv in devices {
+                Row {
+                  fill: width; align: center; gap: 10; padding: [0, 4]
+                  Icon { name: "desktop"; sz: 18; c: #4CC2FF }
+                  Column {
+                    weight: 1; gap: 0
+                    Text { text: dv.name ?? dv.id; font: F; fontSize: 13.5; color: #FFFFFF }
+                    Text { text: "Синхронизация: ${dv.follows ?? "активна"}"; font: F; fontSize: 11.5; color: #A6A6A6 }
+                  }
+                }
+              }
+            }
+            Row {
+              gap: 8
+              Box {
+                padding: [13, 7]; radius: 5; background: alpha(white, 0.08); border: 1; borderColor: alpha(white, 0.10)
+                onTap: { haptic("light"); run("omalauncher devices connect") }
+                Text { text: "Показать QR для подключения"; font: F; fontSize: 12.5; color: #FFFFFF }
+              }
+            }
+          }
+
+          Box { fill: width; onTap: { haptic("light"); settings("nfc") }; WinCard { icon: "cast"; label: "NFC и бесконтактная оплата"; desc: "Параметры NFC телефона" } }
+          Box { fill: width; onTap: { haptic("light"); settings("cast") }; WinCard { icon: "cast"; label: "Трансляция экрана"; desc: "Беспроводные дисплеи и Cast" } }
+        }
+
+        // ============================================================
+        // РАЗДЕЛ 4: СЕТЬ И ИНТЕРНЕТ
+        // ============================================================
+        if tab == "network" {
+          // Шапка подключения (как в Windows 11 Network & Internet!)
+          Column {
+            fill: width; gap: 12; padding: 16; radius: 8; background: #2B2B2B; border: 1; borderColor: alpha(white, 0.065)
+            Row {
+              fill: width; align: center; gap: 14
+              Icon { name: md.airplane ? "airplane" : (md.wifi == true ? "wifi" : "cellular"); sz: 30; c: md.wifi == true || sim.data == true ? #4CC2FF : #9A9A9A }
+              Column {
+                weight: 1; gap: 2
+                Text { text: md.airplane ? "Режим полёта" : (md.wifi == true ? "Wi-Fi" : (sim.carrier ?? "Мобильная сеть")); font: F; fontSize: 16; fontWeight: 600; color: #FFFFFF }
+                Text { text: md.wifi == true ? "Подключено · Защищённое соединение" : (sim.data == true ? "Мобильная передача данных активна" : "Нет подключения к сети"); font: F; fontSize: 12; color: #A6A6A6 }
+              }
+            }
+            Spacer { height: 1; fill: width; background: alpha(white, 0.06) }
+            Row {
+              fill: width; gap: 12
+              Column {
+                weight: 1; gap: 1
+                Text { text: "Приём"; font: F; fontSize: 11; color: #9A9A9A }
+                Text { text: "${fmtBytes(rxRate)}/с"; font: F; fontSize: 14; fontWeight: 600; color: #4CC2FF }
+              }
+              Column {
+                weight: 1; gap: 1
+                Text { text: "Передача"; font: F; fontSize: 11; color: #9A9A9A }
+                Text { text: "${fmtBytes(txRate)}/с"; font: F; fontSize: 14; fontWeight: 600; color: #6CCB5F }
+              }
+              Column {
+                weight: 1; gap: 1
+                Text { text: "Трафик"; font: F; fontSize: 11; color: #9A9A9A }
+                Text { text: fmtBytes((net.rx ?? 0) + (net.tx ?? 0)); font: F; fontSize: 14; fontWeight: 600; color: #FFFFFF }
+              }
+            }
+          }
+
+          Box { fill: width; onTap: { haptic("light"); settings("wifi") }; WinCard { icon: "wifi"; label: "Wi-Fi"; desc: "Подключение и управление известными сетями"; rightText: md.wifi == true ? "Вкл." : "Откл." } }
+          Box { fill: width; onTap: { haptic("light"); settings("internet") }; WinCard { icon: "globe"; label: "Панель Интернета"; desc: "Быстрое переключение Wi-Fi и мобильных сетей" } }
+          Box { fill: width; onTap: { haptic("light"); settings("data") }; WinCard { icon: "cellular"; label: "Сотовая сеть"; desc: sim.present == true ? "${sim.carrier ?? "SIM"} · Сигнал ${sim.signal ?? 0}/4${sim.roaming == true ? " · Роуминг" : ""}" : "SIM-карта не обнаружена"; rightText: sim.data == true ? "Вкл." : "Откл." } }
+          Box { fill: width; onTap: { haptic("light"); settings("airplane") }; WinCard { icon: "airplane"; label: "Режим «В самолёте»"; desc: "Отключить все беспроводные соединения"; rightText: md.airplane == true ? "Вкл." : "Откл." } }
+        }
+
+        // ============================================================
+        // РАЗДЕЛ 5: ПЕРСОНАЛИЗАЦИЯ (Реальное управление style.toml!)
+        // ============================================================
+        if tab == "personalize" {
+          // Крупный превью-баннер рабочего стола Windows 11 с текущими обоями и окном
+          Box {
+            fill: width; height: 148; radius: 8; clip: true
+            background: #141A24; border: 2; borderColor: #3B4352
+            if bgPath != "" {
+              Image { src: bgPath; fill: true; fit: cover }
+            } else {
+              Box { fill: true; background: linear(0, 0, 1, 1, [#0F55B8, #0A1B38]) }
+            }
+            // Миниатюрное окно Windows 11 поверх живых обоев (1:1 с Personalization!)
+            Box {
+              fill: true; padding: [18, 16, 48, 28]; align: bottomStart
+              Column {
+                fill: true; radius: 6; background: alpha(#20232B, st.opacity ?? 0.88); border: 1; borderColor: alpha(white, 0.16); padding: 10; gap: 6
+                Row {
+                  fill: width; align: center; gap: 5
+                  Text { text: curThemeName; font: F; fontSize: 12; bold: true; color: #FFFFFF; weight: 1 }
+                  Box { size: 7; radius: 4; background: #4CC2FF }
+                }
+                Box { width: 90; height: 6; radius: 3; background: alpha(white, 0.20) }
+                Box { width: 58; height: 6; radius: 3; background: #4CC2FF }
+              }
+            }
+            // Миниатюрная панель задач внизу превью
+            Box {
+              fill: true; align: bottom
+              Row {
+                fill: width; height: 18; background: alpha(#181C24, 0.90); justify: center; align: center; gap: 5
+                Box { size: 8; radius: 2; background: #4CC2FF }
+                Box { size: 8; radius: 2; background: alpha(white, 0.7) }
+                Box { size: 8; radius: 2; background: alpha(white, 0.5) }
+                Box { size: 8; radius: 2; background: alpha(white, 0.5) }
+              }
+            }
+          }
+
+          // Выбор темы
+          Text { text: "Выберите тему для применения"; font: F; fontSize: 13; fontWeight: 600; color: #C8C8C8; padding: [2, 6, 0, 2] }
+          Row {
+            fill: width; scroll: true; gap: 8
+            for th in themes.take(12) {
+              let activeTh = th.id == (st.theme ?? "windows-11")
+              Column {
+                width: 96; gap: 4; align: center
+                onTap: { haptic("light"); run("python3 ~/.config/omalauncher/win11-settings-ctl.py set theme ${sh(th.id)}") }
+                Box {
+                  width: 96; height: 60; radius: 7; clip: true
+                  background: th.bg
+                  border: activeTh ? 2 : 1
+                  borderColor: activeTh ? #4CC2FF : alpha(white, 0.14)
+                  if (th.bgPath ?? "") != "" {
+                    Image { src: th.bgPath; fill: true; fit: cover }
+                  }
+                  Box {
+                    fill: true; padding: [8, 10, 14, 10]; align: bottomStart
+                    Box {
+                      fill: true; radius: 4; background: alpha(th.surface, 0.92); border: 1; borderColor: alpha(th.accent, 0.7)
+                      Box { fill: true; padding: 4; align: topEnd; Box { width: 12; height: 3; radius: 1.5; background: th.accent } }
+                    }
+                  }
+                }
+                Text { text: th.name; font: F; fontSize: 11; color: activeTh ? #4CC2FF : #D4D4D4; maxLines: 1; align: center; fill: width }
+              }
+            }
+          }
+
+          // Выбор обоев текущей темы (если есть больше 1)
+          if len(bgs) > 1 {
+            Text { text: "Фон рабочего стола"; font: F; fontSize: 13; fontWeight: 600; color: #C8C8C8; padding: [2, 6, 0, 2] }
+            Row {
+              fill: width; scroll: true; gap: 8
+              for b in bgs.take(10) {
+                let activeBg = b.name == (st.background ?? "")
+                Box {
+                  width: 96; height: 60; radius: 6; clip: true
+                  border: activeBg ? 2 : 1; borderColor: activeBg ? #4CC2FF : alpha(white, 0.14)
+                  onTap: { haptic("light"); run("python3 ~/.config/omalauncher/win11-settings-ctl.py set background ${sh(b.name)}") }
+                  Image { src: b.path; fill: true; fit: cover }
+                }
+              }
+            }
+          }
+
+          // Эффекты и прозрачность
+          Text { text: "Цвета и эффекты стекла"; font: F; fontSize: 13; fontWeight: 600; color: #C8C8C8; padding: [2, 6, 0, 2] }
+          Row {
+            fill: width; padding: [15, 13]; gap: 14; align: center; radius: 6
+            background: #2B2B2B; border: 1; borderColor: alpha(white, 0.065)
+            onTap: { haptic("light"); run("python3 ~/.config/omalauncher/win11-settings-ctl.py set widgets.frost ${st.frost == true ? "false" : "true"}") }
+            Icon { name: "palette"; sz: 19; c: #4CC2FF }
+            Column {
+              weight: 1; gap: 1
+              Text { text: "Эффекты прозрачности (Mica)"; font: F; fontSize: 13.5; color: #FFFFFF }
+              Text { text: "Размытие обоев под окнами и панелями"; font: F; fontSize: 11.5; color: #A6A6A6 }
+            }
+            WinToggle { on: st.frost == true }
+          }
+
+          Column {
+            fill: width; gap: 8; padding: 15; radius: 6; background: #2B2B2B; border: 1; borderColor: alpha(white, 0.065)
+            Text { text: "Непрозрачность окон и плиток"; font: F; fontSize: 13.5; color: #FFFFFF }
+            Row {
+              gap: 8
+              Box { onTap: { haptic("light"); run("python3 ~/.config/omalauncher/win11-settings-ctl.py set widgets.opacity 0.78") }; ChoicePill { label: "78%"; active: round((st.opacity ?? 0.88) * 100) == 78 } }
+              Box { onTap: { haptic("light"); run("python3 ~/.config/omalauncher/win11-settings-ctl.py set widgets.opacity 0.88") }; ChoicePill { label: "88%"; active: round((st.opacity ?? 0.88) * 100) == 88 } }
+              Box { onTap: { haptic("light"); run("python3 ~/.config/omalauncher/win11-settings-ctl.py set widgets.opacity 0.95") }; ChoicePill { label: "95%"; active: round((st.opacity ?? 0.88) * 100) == 95 } }
+              Box { onTap: { haptic("light"); run("python3 ~/.config/omalauncher/win11-settings-ctl.py set widgets.opacity 1.0") }; ChoicePill { label: "100%"; active: round((st.opacity ?? 0.88) * 100) == 100 } }
+            }
+          }
+
+          // Панель задач, сетка и жесты
+          Text { text: "Панель задач, рабочий стол и жесты"; font: F; fontSize: 13; fontWeight: 600; color: #C8C8C8; padding: [2, 6, 0, 2] }
+          Row {
+            fill: width; padding: [15, 13]; gap: 14; align: center; radius: 6
+            background: #2B2B2B; border: 1; borderColor: alpha(white, 0.065)
+            onTap: { haptic("light"); run("python3 ~/.config/omalauncher/win11-settings-ctl.py set home.recent-apps ${st.recentApps == true ? "false" : "true"}") }
+            Icon { name: "desktop"; sz: 19 }
+            Column {
+              weight: 1; gap: 1
+              Text { text: "Панель задач Windows 11"; font: F; fontSize: 13.5; color: #FFFFFF }
+              Text { text: "Полоса «Пуск», окон, погоды и системного трея"; font: F; fontSize: 11.5; color: #A6A6A6 }
+            }
+            WinToggle { on: st.recentApps == true }
+          }
+
+          Row {
+            fill: width; padding: [15, 13]; gap: 14; align: center; radius: 6
+            background: #2B2B2B; border: 1; borderColor: alpha(white, 0.065)
+            onTap: { haptic("light"); run("python3 ~/.config/omalauncher/win11-settings-ctl.py set home.app-tiles ${st.appTiles == true ? "false" : "true"}") }
+            Icon { name: "apps"; sz: 19 }
+            Column {
+              weight: 1; gap: 1
+              Text { text: "Рамки вокруг значков рабочего стола"; font: F; fontSize: 13.5; color: #FFFFFF }
+              Text { text: "Отключено — чистые значки, как в Windows 11"; font: F; fontSize: 11.5; color: #A6A6A6 }
+            }
+            WinToggle { on: st.appTiles == true }
+          }
+
+          Row {
+            fill: width; padding: [15, 13]; gap: 14; align: center; radius: 6
+            background: #2B2B2B; border: 1; borderColor: alpha(white, 0.065)
+            onTap: { haptic("light"); run("python3 ~/.config/omalauncher/win11-settings-ctl.py set icons.monochrome ${st.monochrome == true ? "false" : "true"}") }
+            Icon { name: "palette"; sz: 19 }
+            Column {
+              weight: 1; gap: 1
+              Text { text: "Монохромные значки"; font: F; fontSize: 13.5; color: #FFFFFF }
+              Text { text: "Силуэты приложений в акцентном цвете"; font: F; fontSize: 11.5; color: #A6A6A6 }
+            }
+            WinToggle { on: st.monochrome == true }
+          }
+
+          Column {
+            fill: width; gap: 8; padding: 15; radius: 6; background: #2B2B2B; border: 1; borderColor: alpha(white, 0.065)
+            Text { text: "Колонки значков на рабочем столе"; font: F; fontSize: 13.5; color: #FFFFFF }
+            Row {
+              gap: 8
+              Box { onTap: { haptic("light"); run("python3 ~/.config/omalauncher/win11-settings-ctl.py set home.columns 4") }; ChoicePill { label: "4 колонки"; active: (st.columns ?? 5) == 4 } }
+              Box { onTap: { haptic("light"); run("python3 ~/.config/omalauncher/win11-settings-ctl.py set home.columns 5") }; ChoicePill { label: "5 колонок"; active: (st.columns ?? 5) == 5 } }
+              Box { onTap: { haptic("light"); run("python3 ~/.config/omalauncher/win11-settings-ctl.py set home.columns 6") }; ChoicePill { label: "6 колонок"; active: (st.columns ?? 5) == 6 } }
+            }
+          }
+
+          Column {
+            fill: width; gap: 10; padding: 15; radius: 6; background: #2B2B2B; border: 1; borderColor: alpha(white, 0.065)
+            Text { text: "Жесты на рабочем столе"; font: F; fontSize: 13.5; fontWeight: 600; color: #FFFFFF }
+            Column {
+              fill: width; gap: 6
+              Text { text: "Свайп вверх"; font: F; fontSize: 11.5; color: #A6A6A6 }
+              Row {
+                gap: 6; wrap: true
+                for p in panels {
+                  Box { onTap: { haptic("light"); run("python3 ~/.config/omalauncher/win11-settings-ctl.py set gestures.swipe-up ${sh(p.file)}") }; ChoicePill { label: p.name; active: (st.swipeUp ?? "") == p.file } }
+                }
+              }
+            }
+            Column {
+              fill: width; gap: 6
+              Text { text: "Свайп вниз"; font: F; fontSize: 11.5; color: #A6A6A6 }
+              Row {
+                gap: 6; wrap: true
+                for p in panels {
+                  Box { onTap: { haptic("light"); run("python3 ~/.config/omalauncher/win11-settings-ctl.py set gestures.swipe-down ${sh(p.file)}") }; ChoicePill { label: p.name; active: (st.swipeDown ?? "") == p.file } }
+                }
+                Box { onTap: { haptic("light"); run("python3 ~/.config/omalauncher/win11-settings-ctl.py set gestures.swipe-down none") }; ChoicePill { label: "Выкл."; active: (st.swipeDown ?? "") == "none" } }
+              }
+            }
+          }
+
+          // Терминал
+          Text { text: "Терминал"; font: F; fontSize: 13; fontWeight: 600; color: #C8C8C8; padding: [2, 6, 0, 2] }
+          Row {
+            fill: width; padding: [15, 13]; gap: 14; align: center; radius: 6
+            background: #2B2B2B; border: 1; borderColor: alpha(white, 0.065)
+            onTap: { haptic("light"); run("python3 ~/.config/omalauncher/win11-settings-ctl.py set terminal.built-in ${st.termBuiltIn == true ? "false" : "true"}") }
+            Icon { name: "terminal"; sz: 19 }
+            Column {
+              weight: 1; gap: 1
+              Text { text: "Встроенный терминал"; font: F; fontSize: 13.5; color: #FFFFFF }
+              Text { text: "Шрифт: ${st.termFont ?? "JetBrains Mono"} · Размер: ${st.termText ?? 12} dp"; font: F; fontSize: 11.5; color: #A6A6A6 }
+            }
+            WinToggle { on: st.termBuiltIn == true }
+          }
+
+          Box { fill: width; onTap: { haptic("light"); launcher("style") }; WinCard { icon: "external"; label: "Встроенный редактор оформления"; desc: "Открыть стандартный экран оформления omalauncher" } }
+        }
+
+        // ============================================================
+        // РАЗДЕЛ 6: ПРИЛОЖЕНИЯ
+        // ============================================================
+        if tab == "apps" {
+          Row {
+            fill: width; gap: 8
+            Box {
+              weight: 1; onTap: { haptic("light"); launcher("store") }
+              Row {
+                fill: width; padding: [13, 12]; gap: 10; radius: 6; align: center
+                background: #2B2B2B; border: 1; borderColor: alpha(white, 0.065)
+                Icon { name: "store"; sz: 19; c: #4CC2FF }
+                Column {
+                  weight: 1; gap: 0
+                  Text { text: "Microsoft Store"; font: F; fontSize: 13; bold: true; color: #FFFFFF; maxLines: 1 }
+                  Text { text: "Виджеты и OWL"; font: F; fontSize: 11; color: #A6A6A6; maxLines: 1 }
+                }
+              }
+            }
+            Box {
+              weight: 1; onTap: { haptic("light"); terminal("pacman -Q | less") }
+              Row {
+                fill: width; padding: [13, 12]; gap: 10; radius: 6; align: center
+                background: #2B2B2B; border: 1; borderColor: alpha(white, 0.065)
+                Icon { name: "package"; sz: 19; c: #4CC2FF }
+                Column {
+                  weight: 1; gap: 0
+                  Text { text: "Пакеты Linux"; font: F; fontSize: 13; bold: true; color: #FFFFFF; maxLines: 1 }
+                  Text { text: "${cfg.pkgCount ?? 0} установлено"; font: F; fontSize: 11; color: #A6A6A6; maxLines: 1 }
+                }
+              }
+            }
+          }
+
+          Text { text: "Установленные приложения (${len(allApps)})"; font: F; fontSize: 13; fontWeight: 600; color: #C8C8C8; padding: [2, 6, 0, 2] }
+          // Поиск приложений
+          Row {
+            fill: width; height: 38; padding: [12, 0]; gap: 8; align: center; radius: 5
+            background: #2B2B2B; border: 1; borderColor: alpha(white, 0.09)
+            Icon { name: "search"; sz: 15; c: #A6A6A6 }
+            Input { weight: 1; text: appQ; placeholder: "Поиск приложений"; font: F; fontSize: 13; underline: false; onChange: appQ = value }
+            if appQ != "" {
+              Box { size: 24; align: center; onTap: appQ = ""; Icon { name: "dismiss"; sz: 12; c: #A6A6A6 } }
+            }
+          }
+
+          for a in shownApps {
+            Row {
+              fill: width; padding: [12, 10]; gap: 12; radius: 6; align: center
+              background: #2B2B2B; border: 1; borderColor: alpha(white, 0.06)
+              onTap: { haptic("light"); open(a.key) }
+              if a.hasIcon {
+                Image { src: a.icon; size: 32; radius: 7 }
+              } else {
+                Box {
+                  size: 32; radius: 7; align: center; background: #0078D4
+                  Text { text: a.initials ?? "?"; font: F; fontSize: 12; bold: true; color: #FFFFFF }
+                }
+              }
+              Column {
+                weight: 1; gap: 1
+                Text { text: a.name; font: F; fontSize: 13.5; color: #FFFFFF; maxLines: 1 }
+                Text { text: a.kind == "owl" ? "Приложение OWL" : a.kind == "linux" ? "Приложение Linux" : "Приложение Android"; font: F; fontSize: 11; color: #A0A0A0 }
+              }
+              if contains(a.actions ?? [], "info") {
+                Box {
+                  size: 32; radius: 5; align: center; background: alpha(white, 0.06)
+                  onTap: { haptic("light"); appAction("info", a.key) }
+                  Icon { name: "info"; sz: 15; c: #D0D0D0 }
+                }
+              }
+            }
+          }
+        }
+
+        // ============================================================
+        // РАЗДЕЛ 7: УЧЁТНЫЕ ЗАПИСИ И ИИ-АГЕНТЫ
+        // ============================================================
+        if tab == "accounts" {
+          Row {
+            fill: width; gap: 14; padding: 16; radius: 8; align: center
+            background: #2B2B2B; border: 1; borderColor: alpha(white, 0.065)
+            Box {
+              size: 56; radius: 28; align: center; background: linear(0, 0, 1, 1, [#4CC2FF, #0078D4])
+              Icon { name: "person"; sz: 30; c: #FFFFFF }
+            }
+            Column {
+              weight: 1; gap: 2
+              Text { text: userName; font: F; fontSize: 18; fontWeight: 600; color: #FFFFFF }
+              Text { text: "Локальная учётная запись · Администратор"; font: F; fontSize: 12; color: #A6A6A6 }
+              Text { text: "Изменить имя"; font: F; fontSize: 12; color: #4CC2FF; padding: [0, 2, 0, 0]; onTap: { haptic("light"); renameVal = userName; renameOpen = true } }
+            }
+          }
+
+          Text { text: "ИИ-агенты"; font: F; fontSize: 13; fontWeight: 600; color: #C8C8C8; padding: [2, 6, 0, 2] }
+          Box {
+            fill: width; onTap: { haptic("light"); launcher("agents") }
+            WinCard {
+              icon: "settings"
+              label: "Агент по умолчанию"
+              desc: ag.default != null ? "${ag.default.name} — нажмите, чтобы сменить или установить" : "Агенты не настроены"
+              rightText: ag.default != null ? ag.default.name : "—"
+              iconColor: #4CC2FF
+            }
+          }
+
+          for item in (ag.installed ?? []) {
+            Row {
+              fill: width; padding: [14, 11]; gap: 12; radius: 6; align: center
+              background: #2B2B2B; border: 1; borderColor: alpha(white, 0.065)
+              onTap: { haptic("light"); open(item.key) }
+              if item.icon != null { Image { src: item.icon; size: 28; radius: 6 } }
+              Column {
+                weight: 1; gap: 1
+                Text { text: item.name; font: F; fontSize: 13.5; color: #FFFFFF }
+                Text { text: item.description ?? item.bin; font: F; fontSize: 11.5; color: #A6A6A6; maxLines: 1 }
+              }
+              if ag.default != null && ag.default.bin == item.bin {
+                Box { padding: [8, 3]; radius: 4; background: alpha(#4CC2FF, 0.16); Text { text: "Основной"; font: F; fontSize: 11; color: #4CC2FF } }
+              }
+            }
+          }
+
+          if d.work != null {
+            Text { text: "Рабочий профиль"; font: F; fontSize: 13; fontWeight: 600; color: #C8C8C8; padding: [2, 6, 0, 2] }
+            Row {
+              fill: width; padding: [15, 13]; gap: 14; align: center; radius: 6
+              background: #2B2B2B; border: 1; borderColor: alpha(white, 0.065)
+              onTap: { haptic(); workApps("toggle") }
+              Icon { name: "lock"; sz: 19 }
+              Column {
+                weight: 1; gap: 1
+                Text { text: "Приложения рабочего профиля"; font: F; fontSize: 13.5; color: #FFFFFF }
+                Text { text: d.work.paused ? "Приостановлены" : "Активны"; font: F; fontSize: 11.5; color: #A6A6A6 }
+              }
+              WinToggle { on: !d.work.paused }
+            }
+          }
+        }
+
+        // ============================================================
+        // РАЗДЕЛ 8: ВРЕМЯ И ЯЗЫК
+        // ============================================================
+        if tab == "time" {
+          Column {
+            fill: width; gap: 2; padding: 18; radius: 8; background: #2B2B2B; border: 1; borderColor: alpha(white, 0.065)
+            Text { text: fmtTime(now, "HH:mm:ss"); font: F; fontSize: 34; fontWeight: 600; color: #FFFFFF }
+            Text { text: capitalize(fmtTime(now, "EEEE, d MMMM yyyy")); font: F; fontSize: 13.5; color: #C8C8C8 }
+            Text { text: "Часовой пояс: ${sys.timezone ?? "—"}"; font: F; fontSize: 12; color: #9A9A9A; padding: [0, 4, 0, 0] }
+          }
+
+          Box {
+            fill: width; onTap: { haptic("light"); launcher("settings") }
+            WinCard { icon: "globe"; label: "Язык интерфейса"; desc: "Локаль системы: ${sys.locale ?? "ru_RU"} · Изменить в настройках лаунчера"; rightText: "Русский"; iconColor: #4CC2FF }
+          }
+          Box {
+            fill: width; onTap: { haptic("light"); calendar("open") }
+            WinCard { icon: "calendar"; label: "Календарь"; desc: cal.granted == true ? "Доступ разрешён · Событий: ${len(cal.events ?? [])}" : "Открыть календарь телефона" }
+          }
+          Box {
+            fill: width; onTap: { haptic("light"); if alarm.app != null { androidApp(alarm.app) } }
+            WinCard { icon: "clock"; label: "Ближайший будильник"; desc: alarm.set == true ? fmtTime(alarm.time, "EEEE, HH:mm") : "Будильники не установлены"; chevron: alarm.app != null }
+          }
+        }
+
+        // ============================================================
+        // РАЗДЕЛ 9: КОНФИДЕНЦИАЛЬНОСТЬ И БЕЗОПАСНОСТЬ
+        // ============================================================
+        if tab == "privacy" {
+          Row {
+            fill: width; gap: 14; padding: 16; radius: 8; align: center
+            background: #2B2B2B; border: 1; borderColor: alpha(white, 0.065)
+            Icon { name: "shield"; sz: 30; c: #6CCB5F }
+            Column {
+              weight: 1; gap: 2
+              Text { text: "Безопасность устройства"; font: F; fontSize: 15.5; fontWeight: 600; color: #FFFFFF }
+              Text { text: "Патч безопасности Android: ${sys.patch ?? "—"}"; font: F; fontSize: 12; color: #A6A6A6 }
+            }
+          }
+
+          Text { text: "Разрешения лаунчера"; font: F; fontSize: 13; fontWeight: 600; color: #C8C8C8; padding: [2, 6, 0, 2] }
+          Box {
+            fill: width; onTap: { haptic("light"); if !here.granted { location("request") } else { settings("location") } }
+            WinCard { icon: "location"; label: "Местоположение"; desc: here.granted == true ? (md.location == true ? "Разрешено и включено" : "Разрешено, но GPS выключен") : "Нажмите, чтобы разрешить доступ"; rightText: here.granted == true ? "Разрешено" : "Нет" }
+          }
+          Box {
+            fill: width; onTap: { haptic("light"); if !cal.granted { calendar("request") } else { calendar("open") } }
+            WinCard { icon: "calendar"; label: "Календарь"; desc: cal.granted == true ? "Доступ к событиям разрешён" : "Нажмите, чтобы разрешить чтение календаря"; rightText: cal.granted == true ? "Разрешено" : "Нет" }
+          }
+          Box {
+            fill: width; onTap: { haptic("light"); if n.available != true { notification("open", "") } else { settings("notifications") } }
+            WinCard { icon: "bell"; label: "Доступ к уведомлениям"; desc: n.available == true ? "Чтение уведомлений и управление плеером активно" : "Требуется для Центра уведомлений"; rightText: n.available == true ? "Разрешено" : "Нет" }
+          }
+          Box {
+            fill: width; onTap: { haptic("light"); launcher("settings") }
+            WinCard { icon: "folder"; label: "Папки телефона и микрофон"; desc: "Доступных папок: ${len(folders)} · Управление в разрешениях лаунчера" }
+          }
+        }
+
+        // ============================================================
+        // РАЗДЕЛ 10: ЦЕНТР ОБНОВЛЕНИЯ WINDOWS (1:1 Windows Update!)
+        // ============================================================
+        if tab == "update" {
+          // Фирменная шапка Центра обновления Windows 11
+          Column {
+            fill: width; gap: 14; padding: 18; radius: 8; background: #2B2B2B; border: 1; borderColor: alpha(white, 0.065)
+            Row {
+              fill: width; align: center; gap: 16
+              Box {
+                size: 52; radius: 26; align: center
+                background: updatesTotal > 0 ? alpha(#4CC2FF, 0.16) : alpha(#6CCB5F, 0.16)
+                Icon { name: updatesTotal > 0 ? "update" : "check"; sz: 28; c: updatesTotal > 0 ? #4CC2FF : #6CCB5F }
+              }
+              Column {
+                weight: 1; gap: 2
+                Text {
+                  text: checkingUpd ? "Проверка наличия обновлений..." : (updatesTotal > 0 ? "Доступны обновления (${updatesTotal})" : "У вас установлены все последние обновления")
+                  font: F; fontSize: 15.5; fontWeight: 600; color: #FFFFFF
+                }
+                Text {
+                  text: (upd.checked ?? 0) > 0 ? "Последняя проверка: ${fmtAgo(upd.checked, now)} назад" : (upd.summary ?? "Всё актуально")
+                  font: F; fontSize: 12; color: #A6A6A6
+                }
+              }
+            }
+            Row {
+              gap: 8
+              Box {
+                padding: [16, 8]; radius: 5; background: #4CC2FF
+                onTap: {
+                  haptic("light")
+                  checkingUpd = true
+                  run("python3 ~/.config/omalauncher/win11-settings-ctl.py check-updates")
+                  checkingUpd = false
+                }
+                Text { text: "Проверить наличие обновлений"; font: F; fontSize: 13; bold: true; color: #000000 }
+              }
+            }
+          }
+
+          if len(upd.items ?? []) > 0 {
+            Column {
+              fill: width; gap: 4; padding: 14; radius: 6; background: #2B2B2B; border: 1; borderColor: alpha(white, 0.065)
+              Text { text: "Ожидающие обновления пакетов"; font: F; fontSize: 13; fontWeight: 600; color: #FFFFFF }
+              for line in (upd.items ?? []).take(8) {
+                Text { text: line; font: mono; fontSize: 11; color: #C8D4E6; maxLines: 1 }
+              }
+            }
+          }
+
+          Text { text: "Дополнительные параметры"; font: F; fontSize: 13; fontWeight: 600; color: #C8C8C8; padding: [2, 6, 0, 2] }
+          Box {
+            fill: width; onTap: { haptic("light"); terminal("pacman -Syu") }
+            WinCard { icon: "terminal"; label: "Обновить Arch Linux (pacman -Syu)"; desc: "Подсистема Linux: ${d.linux == "installed" ? "установлена" : (d.linux ?? "—")} · ${cfg.pkgCount ?? 0} пакетов"; iconColor: #4CC2FF }
+          }
+          Box {
+            fill: width; onTap: { haptic("light"); launcher("settings") }
+            WinCard { icon: "update"; label: "Журнал обновлений системы и mise"; desc: "Открыть встроенный лог обновлений omalauncher" }
+          }
+          Box {
+            fill: width; onTap: { haptic("light"); launcher("settings") }
+            WinCard { icon: "info"; label: "Лицензии и удаление Linux"; desc: "Служебные разделы omalauncher" }
+          }
+        }
+
+        Spacer { height: screenInset + 16 }
+      }
+    }
+
+    // ============================================================
+    // БОКОВАЯ ПАНЕЛЬ НАВИГАЦИИ WINDOWS 11 (WinUI 3 NavigationView)
+    // ============================================================
+    if navOpen {
+      Row {
+        fill: true
+        gap: 0
+
+        // Левая панель NavigationView (284dp, Mica #202020, профиль + поиск + 10 разделов с синей полоской)
+        Column {
+          width: 286
+          fill: height
+          gap: 4
+          padding: [10, 6, 10, screenInset + 12]
+          background: #202020
+          border: 1
+          borderColor: alpha(white, 0.09)
+          onTap: { }
+          ripple: false
+
+          // Верхняя кнопка закрытия меню
+          Row {
+            fill: width; height: 40; gap: 6; align: center; padding: [2, 0]
+            Box {
+              width: 34; height: 32; radius: 5; align: center
+              onTap: { haptic("light"); navOpen = false }
+              Icon { name: "menu"; sz: 18; c: #FFFFFF }
+            }
+            Text { text: "Параметры"; font: F; fontSize: 13.5; bold: true; color: #EAEAEA }
+          }
+
+          // Профиль пользователя
+          Row {
+            fill: width; gap: 11; padding: [8, 8]; radius: 6; align: center
+            onTap: { haptic("light"); tab = "accounts"; sub = ""; navOpen = false }
+            Box {
+              size: 38; radius: 19; align: center; background: linear(0, 0, 1, 1, [#4CC2FF, #0078D4])
+              Icon { name: "person"; sz: 21; c: #FFFFFF }
+            }
+            Column {
+              weight: 1; gap: 0
+              Text { text: userName; font: F; fontSize: 13.5; fontWeight: 600; color: #FFFFFF; maxLines: 1 }
+              Text { text: "Локальная учётная запись"; font: F; fontSize: 11; color: #A6A6A6; maxLines: 1 }
+            }
+          }
+
+          // Поиск «Найти параметр» с синей нижней линией фокуса
+          Box {
+            fill: width; padding: [2, 4, 2, 6]
+            Column {
+              fill: width; radius: 5; clip: true; background: #2B2B2B; border: 1; borderColor: alpha(white, 0.09); gap: 0
+              Row {
+                fill: width; height: 36; padding: [10, 0]; gap: 6; align: center
+                Input { weight: 1; text: q; placeholder: "Найти параметр"; font: F; fontSize: 13; underline: false; onChange: q = value }
+                Icon { name: "search"; sz: 14; c: #A6A6A6 }
+              }
+              Spacer { height: 2; fill: width; background: q != "" ? #4CC2FF : alpha(white, 0.12) }
+            }
+          }
+
+          // Список результатов поиска или 10 разделов Windows 11
+          Column {
+            weight: 1; fill: width; scroll: true; gap: 2
+            if qLow != "" {
+              for h in searchHits {
+                Row {
+                  fill: width; padding: [10, 9]; gap: 10; radius: 5; align: center
+                  onTap: { haptic("light"); tab = h.tab; sub = h.sub; navOpen = false; q = "" }
+                  Icon { name: h.icon; sz: 16; c: #4CC2FF }
+                  Column {
+                    weight: 1; gap: 0
+                    Text { text: h.title; font: F; fontSize: 13; color: #FFFFFF; maxLines: 1 }
+                    Text { text: h.desc; font: F; fontSize: 10.5; color: #9A9A9A; maxLines: 1 }
+                  }
+                }
+              }
+              if len(searchHits) == 0 {
+                Text { text: "Ничего не найдено"; font: F; fontSize: 12.5; color: #9A9A9A; padding: [10, 8] }
+              }
+            } else {
+              for nav in navItems {
+                let isSel = tab == nav.id
+                Row {
+                  fill: width
+                  height: 40
+                  gap: 11
+                  padding: [4, 0, 10, 0]
+                  radius: 5
+                  align: center
+                  background: isSel ? alpha(white, 0.07) : transparent
+                  onTap: { haptic("light"); tab = nav.id; sub = ""; navOpen = false }
+                  // Фирменная вертикальная синяя полоска Windows 11 слева от активного пункта!
+                  Box { width: 3; height: 16; radius: 2; background: isSel ? #4CC2FF : transparent }
+                  CatIcon { name: nav.icon; sz: 19 }
+                  Text { text: nav.name; font: F; fontSize: 13; fontWeight: isSel ? 600 : 400; color: #FFFFFF; weight: 1; maxLines: 1 }
+                }
+              }
+            }
+          }
+        }
+
+        // Полупрозрачное затемнение справа — закрывает панель по нажатию
+        Box {
+          weight: 1
+          fill: height
+          background: alpha(#000000, 0.48)
+          ripple: false
+          onTap: navOpen = false
+        }
+      }
+    }
+
+    // Модальное окно переименования профиля (в стиле ContentDialog Windows 11)
+    if renameOpen {
+      Box {
+        fill: true
+        align: center
+        padding: 24
+        background: alpha(#000000, 0.58)
+        ripple: false
+        onTap: renameOpen = false
+
+        Column {
+          fill: width; gap: 14; padding: 20; radius: 8
+          background: #2B2B2B; border: 1; borderColor: alpha(white, 0.12)
+          onTap: { }
+          ripple: false
+          Text { text: "Переименовать профиль"; font: F; fontSize: 18; fontWeight: 600; color: #FFFFFF }
+          Column {
+            fill: width; radius: 5; clip: true; background: #1F1F1F; border: 1; borderColor: alpha(white, 0.12); gap: 0
+            Input {
+              fill: width; padding: [10, 8]; text: renameVal; placeholder: "Имя пользователя"
+              font: F; fontSize: 14; underline: false; focus: true
+              onChange: renameVal = value
+              onSubmit: {
+                run("python3 ~/.config/omalauncher/win11-settings-ctl.py set-user ${sh(renameVal)}")
+                renameOpen = false
+              }
+            }
+            Spacer { height: 2; fill: width; background: #4CC2FF }
+          }
+          Row {
+            fill: width; gap: 8; justify: end
+            Box {
+              padding: [16, 8]; radius: 5; background: #4CC2FF
+              onTap: {
+                haptic("light")
+                run("python3 ~/.config/omalauncher/win11-settings-ctl.py set-user ${sh(renameVal)}")
+                renameOpen = false
+              }
+              Text { text: "Сохранить"; font: F; fontSize: 13; bold: true; color: #000000 }
+            }
+            Box {
+              padding: [16, 8]; radius: 5; background: alpha(white, 0.08); border: 1; borderColor: alpha(white, 0.10)
+              onTap: renameOpen = false
+              Text { text: "Отмена"; font: F; fontSize: 13; color: #FFFFFF }
+            }
+          }
+        }
+      }
+    }
+  }
+}

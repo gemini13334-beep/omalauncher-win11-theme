@@ -1,0 +1,574 @@
+panel "Центр управления Windows 11" {
+  // Быстрые параметры, плеер, календарь и центр уведомлений в стиле Windows 11.
+  // Открывается свайпом вниз на главном экране.
+  meta { description: "Windows 11 Quick Settings, Calendar and Notification Center"; version: "1.0"; license: "MIT"; category: "system"; owl: 27 }
+
+  source now = clock every 30s
+  source md = android.modes
+  source v = android.volume
+  source bat = android.battery
+  source pwr = android.power every 10s
+  source sim = android.sim
+  source media = android.media
+  source n = android.notifications
+  source alarm = android.alarm
+  source cal = android.calendar
+
+  state dndMenu = false
+  state calOpen = true
+  state monthOffset = 0
+  state selectedDay = 0
+  state expanded = false
+
+  let I = "~/.config/omalauncher/win11-icons/"
+  let F = "sans"
+  let items = n.items ?? []
+  let clearable = count(items, i => i.clearable)
+  let eventDays = (cal.events ?? []).map(e => {
+    event: e,
+    first: int(fmtTime(e.start, "yyyyMMdd")),
+    last: int(fmtTime(max(e.start, e.end - 1), "yyyyMMdd"))
+  })
+
+  let monthIndex = int(fmtTime(now, "MM")) - 1 + monthOffset
+  let yr = int(fmtTime(now, "yyyy")) + floor(monthIndex / 12)
+  let mo = ((monthIndex % 12) + 12) % 12 + 1
+  let today = monthOffset == 0 ? int(fmtTime(now, "d")) : 0
+  let monthDateKey = yr * 10000 + mo * 100
+  let selectionKey = monthDateKey + selectedDay
+  let events = eventDays.filter(e => selectedDay == 0 || (e.first <= selectionKey && e.last >= selectionKey)).take(3).map(e => e.event)
+  let monthStart = parseTime("${yr}-${mo < 10 ? "0" : ""}${mo}-01")
+  let firstDow = clamp(indexOf(["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"], fmtTime(monthStart, "EEE", null, "en")), 0, 6)
+  let leap = (yr % 4 == 0 && yr % 100 != 0) || yr % 400 == 0
+  let daysCount = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][mo - 1]
+  let calCells = flatten([range(firstDow).map(x => 0), range(1, daysCount + 1)])
+
+  let dndLevels = [
+    {level: "all", name: "Выключено", sub: "Все уведомления"},
+    {level: "priority", name: "Только важные", sub: "Избранные и будильники"},
+    {level: "alarms", name: "Только будильники", sub: "Звонки и сообщения без звука"},
+    {level: "none", name: "Полная тишина", sub: "Отключить все звуки"}
+  ]
+
+  let hasMedia = media.available == true && (media.playing == true || (media.title ?? "") != "")
+  let outName = v.output.name ?? (v.output.type == "bluetooth" ? "Bluetooth" : v.output.type == "wired" ? "Наушники" : v.output.type == "usb" ? "USB-аудио" : "Динамики")
+  let outText = v.output.battery != null ? "${outName} · ${v.output.battery}%" : outName
+
+  opacity: 0.25
+
+  component Icon(name, sz = 18, c = foreground) {
+    Image { src: I + name + ".svg"; size: sz; tint: c }
+  }
+
+  // Плитка быстрых параметров Windows 11: прямоугольная капсула + подпись снизу.
+  component QTile(icon, label, active, split = false, sub = "") {
+    Column {
+      weight: 1
+      align: center
+      gap: 6
+      Row {
+        fill: width
+        height: 48
+        gap: 0
+        radius: 6
+        clip: true
+        background: active ? accent : alpha(white, 0.06)
+        border: 1
+        borderColor: active ? accent : alpha(white, 0.08)
+        Box {
+          weight: 1
+          fill: height
+          align: center
+          Icon { name: icon; sz: 19; c: active ? #000000 : foreground }
+        }
+        if split {
+          Spacer { width: 1; height: 24; background: active ? alpha(#000000, 0.2) : alpha(white, 0.12) }
+          Box {
+            width: 34
+            fill: height
+            align: center
+            Icon { name: "chevright"; sz: 14; c: active ? #000000 : dark_foreground }
+          }
+        }
+      }
+      Text { text: label; font: F; fontSize: 11.5; color: #EAEAEA; align: center; maxLines: 1; fill: width }
+    }
+  }
+
+  Column {
+    fill: true
+    scroll: true
+    gap: 10
+    padding: [10, 10, 10, 16]
+
+    // 1. Плеер (если что-то воспроизводится — прямо над Быстрыми параметрами, как в Windows 11)
+    if hasMedia {
+      Column {
+        fill: width
+        gap: 10
+        padding: 14
+        radius: 10
+        frost: 40
+        background: alpha(#202020, 0.88)
+        border: 1
+        borderColor: alpha(white, 0.09)
+        Row {
+          fill: width
+          align: center
+          gap: 8
+          Icon { name: "music"; sz: 14; c: accent }
+          Text { text: media.app ?? "Мультимедиа"; font: F; fontSize: 12; color: dark_foreground; weight: 1; maxLines: 1 }
+          Row {
+            gap: 5; align: center; padding: [8, 4]; radius: 4; background: alpha(white, 0.06)
+            onTap: settings("output")
+            Icon { name: "headphones"; sz: 13; c: dark_foreground }
+            Text { text: outText; font: F; fontSize: 11; color: dark_foreground; maxLines: 1 }
+          }
+        }
+        Row {
+          fill: width
+          gap: 12
+          align: center
+          onTap: media("open")
+          if media.art != null {
+            Image { src: media.art; size: 48; radius: 6; fit: cover }
+          } else {
+            Box { size: 48; radius: 6; align: center; background: alpha(white, 0.07); Icon { name: "music"; sz: 22; c: accent } }
+          }
+          Column {
+            weight: 1
+            gap: 2
+            Text { text: media.title ?? "Без названия"; font: F; fontSize: 14; bold: true; maxLines: 1 }
+            Text { text: media.artist ?? ""; font: F; fontSize: 12; color: muted; maxLines: 1 }
+          }
+          Row {
+            gap: 4
+            align: center
+            Box { size: 34; radius: 5; align: center; onTap: { haptic(); media("previous") }; Icon { name: "prev"; sz: 16 } }
+            Box {
+              size: 36; radius: 6; align: center; background: alpha(white, 0.08)
+              onTap: { haptic(); media("toggle") }
+              Icon { name: media.playing ? "pause" : "play"; sz: 17 }
+            }
+            Box { size: 34; radius: 5; align: center; onTap: { haptic(); media("next") }; Icon { name: "next"; sz: 16 } }
+          }
+        }
+      }
+    }
+
+    // 2. Карточка «Быстрые параметры» (Windows 11 Quick Settings Flyout)
+    Column {
+      fill: width
+      gap: 0
+      radius: 10
+      clip: true
+      frost: 40
+      background: alpha(#202020, 0.88)
+      border: 1
+      borderColor: alpha(white, 0.09)
+
+      Column {
+        fill: width
+        gap: 14
+        padding: [16, 16, 16, 14]
+
+        // Ряд 1: Wi-Fi, Bluetooth, Режим полёта
+        Row {
+          fill: width
+          gap: 10
+          Box { weight: 1; onTap: { haptic("light"); settings("wifi") }; QTile { icon: "wifi"; label: "Wi-Fi"; active: md.wifi == true; split: true } }
+          Box { weight: 1; onTap: { haptic("light"); settings("bluetooth") }; QTile { icon: "bluetooth"; label: "Bluetooth"; active: md.bluetooth == true; split: true } }
+          Box { weight: 1; onTap: { haptic("light"); settings("airplane") }; QTile { icon: "airplane"; label: "В самолёте"; active: md.airplane == true } }
+        }
+
+        // Ряд 2: Экономия заряда, Не беспокоить (реальный), Фонарик (реальный)
+        Row {
+          fill: width
+          gap: 10
+          Box { weight: 1; onTap: settings("battery"); QTile { icon: "saver"; label: "Экономия"; active: md.saver == true } }
+          Box {
+            weight: 1
+            onTap: { haptic(); dnd("toggle") }
+            onLongPress: { haptic(); dndMenu = true }
+            QTile { icon: "moon"; label: md.dnd == true ? "Не беспокоить" : "Фокусировка"; active: md.dnd == true }
+            Popup {
+              visible: dndMenu
+              onDismiss: dndMenu = false
+              position: below
+              width: 250
+              background: #2C2C2C
+              border: 1
+              borderColor: alpha(white, 0.10)
+              radius: 8
+              padding: [4, 4]
+              gap: 0
+              for lv in dndLevels {
+                Row {
+                  fill: width; gap: 10; padding: [12, 9]; radius: 4; align: center
+                  background: md.dndAllows == lv.level ? alpha(accent, 0.16) : transparent
+                  onTap: { dndMenu = false; haptic(); dnd(lv.level) }
+                  Column {
+                    weight: 1; gap: 1
+                    Text { text: lv.name; font: F; fontSize: 13.5; color: md.dndAllows == lv.level ? accent : foreground }
+                    Text { text: lv.sub; font: F; fontSize: 11; color: muted; maxLines: 1 }
+                  }
+                }
+              }
+            }
+          }
+          Box {
+            weight: 1
+            onTap: { haptic(); if md.torch != null { torch("toggle") } }
+            QTile { icon: "torch"; label: md.torch == true && md.torchLevel != null ? "Фонарик ${md.torchLevel}%" : "Фонарик"; active: md.torch == true }
+          }
+        }
+
+        // Ряд 3 (дополнительные переключатели Windows 11, раскрывается кнопкой)
+        if expanded {
+          Row {
+            fill: width
+            gap: 10
+            Box { weight: 1; onTap: settings("data"); QTile { icon: "cellular"; label: sim.carrier ?? "Моб. сеть"; active: sim.data == true } }
+            Box { weight: 1; onTap: settings("location"); QTile { icon: "location"; label: "Геолокация"; active: md.location == true } }
+            Box { weight: 1; onTap: settings("display"); QTile { icon: "rotate"; label: "Поворот"; active: md.rotate == true } }
+          }
+        }
+
+        // Ползунки яркости и громкости
+        Column {
+          fill: width
+          gap: 10
+          padding: [0, 4, 0, 0]
+
+          // Яркость (индикатор + открытие настроек экрана Android)
+          Row {
+            fill: width
+            gap: 12
+            align: center
+            onTap: settings("display")
+            Box { size: 32; radius: 5; align: center; Icon { name: "sun"; sz: 19 } }
+            Column {
+              weight: 1
+              gap: 0
+              Progress { value: md.brightness ?? 50; max: 100; fill: width; height: 5; radius: 3; color: accent; track: alpha(white, 0.18) }
+            }
+            Text { text: md.brightness != null ? "${md.brightness}%" : "Авто"; font: F; fontSize: 11.5; color: dark_foreground; width: 38; align: end }
+          }
+
+          // Громкость (живой ползунок + немой режим + выбор устройства вывода)
+          Row {
+            fill: width
+            gap: 12
+            align: center
+            Box {
+              size: 32; radius: 5; align: center
+              onTap: { haptic(); volume("toggle") }
+              Icon { name: v.muted ? "mute" : "speaker"; sz: 19 }
+            }
+            Slider {
+              weight: 1
+              height: 28
+              value: v.muted ? 0 : (v.level ?? 0)
+              min: 0
+              max: 100
+              live: true
+              color: accent
+              track: alpha(white, 0.18)
+              onChange: volume(value)
+            }
+            Box {
+              size: 32; radius: 5; align: center
+              onTap: settings("output")
+              Icon { name: "chevright"; sz: 15; c: dark_foreground }
+            }
+          }
+        }
+      }
+
+      // Нижняя полоса Quick Settings: батарея, раскрыть, настройки
+      Spacer { height: 1; fill: width; background: alpha(white, 0.07) }
+      Row {
+        fill: width
+        height: 46
+        padding: [16, 0, 10, 0]
+        gap: 6
+        align: center
+        background: alpha(#181818, 0.9)
+        Row {
+          gap: 8
+          align: center
+          padding: [6, 4]
+          radius: 5
+          onTap: settings("battery")
+          Icon { name: bat.charging ? "charging" : "battery"; sz: 18; c: bat.level <= 15 && !bat.charging ? red : foreground }
+          Text {
+            text: bat.charging && pwr.chargeTime != null && pwr.chargeTime > 0 ? "${bat.level}% · до полного ${fmtDuration(pwr.chargeTime)}" : "${bat.level}%"
+            font: F; fontSize: 12.5; color: #E4E4E4
+          }
+        }
+        Spacer { weight: 1 }
+        Box {
+          size: 34; radius: 5; align: center
+          onTap: { haptic("light"); expanded = !expanded }
+          Icon { name: expanded ? "chevup" : "edit"; sz: 16; c: dark_foreground }
+        }
+        Box {
+          size: 34; radius: 5; align: center
+          onTap: { haptic("light"); close(); launcher("style") }
+          Icon { name: "palette"; sz: 16; c: dark_foreground }
+        }
+        Box {
+          size: 34; radius: 5; align: center
+          onTap: { haptic("light"); close(); launcher("settings") }
+          Icon { name: "settings"; sz: 16; c: dark_foreground }
+        }
+      }
+    }
+
+    // 3. Карточка календаря Windows 11 (сворачиваемый месяц + ближайший будильник)
+    Column {
+      fill: width
+      gap: 0
+      radius: 10
+      clip: true
+      frost: 40
+      background: alpha(#202020, 0.88)
+      border: 1
+      borderColor: alpha(white, 0.09)
+
+      Row {
+        fill: width
+        padding: [16, 13, 12, 13]
+        align: center
+        gap: 8
+        onTap: calOpen = !calOpen
+        Column {
+          weight: 1
+          gap: 2
+          Text { text: capitalize(fmtTime(now, "EEEE, d MMMM")); font: F; fontSize: 14.5; bold: true }
+          if alarm.set == true {
+            Row {
+              gap: 5; align: center
+              Icon { name: "clock"; sz: 12; c: accent }
+              Text { text: "Будильник: " + fmtTime(alarm.time, "EEE HH:mm"); font: F; fontSize: 11.5; color: muted }
+            }
+          }
+        }
+        Box {
+          size: 30; radius: 5; align: center
+          background: alpha(white, 0.06)
+          border: 1; borderColor: alpha(white, 0.07)
+          Icon { name: calOpen ? "chevup" : "calendar"; sz: 15; c: dark_foreground }
+        }
+      }
+
+      if calOpen {
+        Spacer { height: 1; fill: width; background: alpha(white, 0.07) }
+        Column {
+          fill: width
+          gap: 6
+          padding: [14, 12, 14, 14]
+          Row {
+            fill: width
+            align: center
+            gap: 8
+            Text { text: capitalize(fmtTime(monthStart, "LLLL yyyy", null, "ru")); font: F; fontSize: 13.5; bold: true; weight: 1; maxLines: 1 }
+            Box {
+              size: 34; radius: 5; align: center; background: alpha(white, 0.06)
+              onTap: { haptic("light"); monthOffset = monthOffset - 1; selectedDay = 0 }
+              Icon { name: "chevleft"; sz: 15 }
+            }
+            Box {
+              size: 34; radius: 5; align: center; background: alpha(white, 0.06)
+              onTap: { haptic("light"); monthOffset = monthOffset + 1; selectedDay = 0 }
+              Icon { name: "chevright"; sz: 15 }
+            }
+            if monthOffset != 0 || selectedDay != 0 {
+              Text {
+                text: "Сегодня"; font: F; fontSize: 11.5; padding: [8, 5]; radius: 4
+                background: alpha(accent, 0.18); color: accent
+                onTap: { monthOffset = 0; selectedDay = 0 }
+              }
+            }
+            Text {
+              text: "Открыть"; font: F; fontSize: 11.5; padding: [10, 4]; radius: 4
+              background: alpha(white, 0.06); border: 1; borderColor: alpha(white, 0.07)
+              onTap: calendar("open")
+            }
+          }
+          Grid {
+            fill: width
+            columns: 7
+            gap: 2
+            for wd in ["Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"] {
+              Text { text: wd; font: F; fontSize: 11; color: muted; align: center; fill: width; padding: [0, 4] }
+            }
+            for d in calCells {
+              Box {
+                fill: width
+                height: 32
+                align: center
+                if d > 0 {
+                  let dateKey = monthDateKey + d
+                  let hasEvent = any(eventDays, e => e.first <= dateKey && e.last >= dateKey)
+                  let selected = d == selectedDay
+                  Box {
+                    fill: width
+                    height: 32
+                    align: center
+                    onTap: { haptic("light"); selectedDay = selected ? 0 : d }
+                    Box {
+                      size: 28
+                      radius: 14
+                      align: center
+                      background: d == today ? accent : selected ? alpha(accent, 0.18) : transparent
+                      border: selected ? 1 : 0
+                      borderColor: accent
+                      Text { text: "${d}"; font: F; fontSize: 12; align: center; bold: d == today || selected; color: d == today ? #000000 : foreground }
+                    }
+                    if hasEvent {
+                      Box {
+                        fill: width; height: 28; align: bottom
+                        Box { size: 3; radius: 2; background: d == today ? #101820 : accent }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+          Spacer { height: 1; fill: width; background: alpha(white, 0.08) }
+          Text { text: selectedDay == 0 ? "Ближайшие события" : "События на ${selectedDay}.${fmtTime(monthStart, "MM")}"; font: F; fontSize: 13; bold: true; padding: [2, 5] }
+          if !cal.granted {
+            Text {
+              text: "Разрешить доступ к календарю"; font: F; fontSize: 12; color: accent
+              padding: [8, 8]; radius: 5; background: alpha(accent, 0.12)
+              onTap: calendar("request")
+            }
+          } else if len(events) == 0 {
+            Text { text: selectedDay == 0 ? "На ближайшие две недели событий нет" : "Нет событий в доступном календаре"; font: F; fontSize: 12; color: muted; padding: [2, 4] }
+          } else {
+            for e in events key e.id {
+              Row {
+                fill: width; gap: 8; padding: [8, 6]; radius: 5; align: center
+                background: alpha(white, 0.05)
+                onTap: calendar("open", e)
+                Box { width: 3; height: 27; radius: 2; background: e.color ?? accent }
+                Column {
+                  weight: 1; gap: 2
+                  Text { text: e.title == "" ? "Без названия" : e.title; font: F; fontSize: 12.5; maxLines: 1 }
+                  Text { text: e.allDay ? fmtTime(e.start, "d MMM") + " · Весь день" : fmtTime(e.start, "d MMM · HH:mm"); font: F; fontSize: 11; color: muted }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+
+    // 4. Центр уведомлений Windows 11
+    Column {
+      fill: width
+      gap: 8
+      padding: 14
+      radius: 10
+      frost: 40
+      background: alpha(#202020, 0.88)
+      border: 1
+      borderColor: alpha(white, 0.09)
+
+      Row {
+        fill: width
+        align: center
+        gap: 8
+        Text { text: n.count > 0 ? "Уведомления (${n.count})" : "Уведомления"; font: F; fontSize: 14.5; bold: true; weight: 1 }
+        Box {
+          size: 30; radius: 5; align: center
+          background: md.dnd == true ? accent : alpha(white, 0.06)
+          border: 1; borderColor: md.dnd == true ? accent : alpha(white, 0.07)
+          onTap: { haptic(); dnd("toggle") }
+          Icon { name: md.dnd == true ? "snooze" : "bell"; sz: 15; c: md.dnd == true ? #000000 : foreground }
+        }
+        if clearable > 0 {
+          Text {
+            text: "Очистить всё"
+            font: F; fontSize: 12
+            padding: [10, 5]; radius: 5; background: alpha(white, 0.06); border: 1; borderColor: alpha(white, 0.08)
+            onTap: { haptic(); notification("clear") }
+          }
+        }
+      }
+
+      if n.available == false {
+        Column {
+          fill: width; gap: 8; padding: [8, 12]; align: center
+          Text { text: "Разрешите доступ к уведомлениям, чтобы видеть их здесь"; font: F; fontSize: 12.5; color: muted; align: center }
+          Text {
+            text: "Разрешить"
+            font: F; fontSize: 13; bold: true; color: #000000; align: center
+            padding: [14, 7]; radius: 5; background: accent
+            onTap: notification("open", "")
+          }
+        }
+      } else if len(items) == 0 {
+        Box {
+          fill: width
+          padding: [0, 22]
+          align: center
+          Text { text: "Новых уведомлений нет"; font: F; fontSize: 13; color: muted; align: center }
+        }
+      } else {
+        for item in items.take(15) key item.key {
+          Column {
+            fill: width
+            gap: 6
+            padding: 12
+            radius: 6
+            background: alpha(white, 0.05)
+            border: 1
+            borderColor: alpha(white, 0.06)
+            onTap: notification("open", item.key)
+
+            Row {
+              fill: width
+              gap: 8
+              align: center
+              if item.icon != null { Image { src: item.icon; size: 16 } }
+              Text { text: item.app ?? ""; font: F; fontSize: 11.5; color: dark_foreground; weight: 1; maxLines: 1 }
+              Text { text: fmtAgo(item.time, now); font: F; fontSize: 11; color: muted }
+              if item.clearable {
+                Box {
+                  size: 22; radius: 4; align: center
+                  onTap: { haptic(); notification("dismiss", item.key) }
+                  Icon { name: "dismiss"; sz: 12; c: muted }
+                }
+              }
+            }
+            if (item.title ?? "") != "" {
+              Text { text: item.title; font: F; fontSize: 13.5; bold: true; maxLines: 1 }
+            }
+            if (item.text ?? "") != "" {
+              Text { text: item.text; font: F; fontSize: 12.5; color: #D4D4D4; maxLines: 2 }
+            }
+            if len(item.actions ?? []) > 0 {
+              Row {
+                fill: width
+                gap: 6
+                padding: [0, 2, 0, 0]
+                for act, idx in item.actions {
+                  if !act.reply && idx < 4 {
+                    Text {
+                      text: act.title; font: F; fontSize: 11.5; maxLines: 1
+                      padding: [10, 5]; radius: 4; background: alpha(white, 0.08); border: 1; borderColor: alpha(white, 0.08)
+                      onTap: { haptic(); notification("action", item.key, idx) }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

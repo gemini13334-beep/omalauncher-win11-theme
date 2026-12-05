@@ -1,0 +1,337 @@
+strip "Панель задач" {
+  // Панель задач Windows 11 (1 в 1):
+  // - Слева: погода / «Мини-приложения» (как в Windows 11 — открывает панель виджетов)
+  // - По центру: чистый логотип «Пуск», поиск и иконки приложений с фирменными нижними полосками
+  // - Справа: системный трей (Wi-Fi, звук, батарея) и часы с полной датой dd.MM.yyyy без лишних рамок
+  // - Долгое нажатие на приложение: превью окна с кнопкой «×» (закрыть) + контекстное меню Windows 11
+  meta { description: "Windows 11 Taskbar 1:1"; version: "3.0"; license: "MIT"; category: "system"; owl: 29 }
+
+  source s = android.strip
+  source d = android.drawer
+  source bat = android.battery
+  source md = android.modes
+  source vol = android.volume
+  source cal = android.calendar
+  source now = clock every 10s
+  source wx = http("https://ru.wttr.in/?format=j1") every 30m json status
+
+  state taskPins = [] persist
+  state closed = {} persist
+  state menu = ""
+
+  let I = "~/.config/omalauncher/win11-icons/"
+  let F = "sans"
+  let byKey = groupBy(d.apps, a => a.key)
+
+  let runningApps = s.apps.filter(a => a.key != "o:start11.owl" && (get(closed, a.key, null) == null || (a.last ?? 0) > get(closed, a.key, 0)))
+  let runningKeys = runningApps.map(a => a.key)
+  let topKey = (first(runningApps) ?? {}).key
+
+  let pinApps = taskPins.map(k => first(get(byKey, k, []))).filter(a => a != null)
+  let unpinnedRunning = runningApps.filter(a => !contains(taskPins, a.key))
+  let shown = flatten([
+    pinApps.map(a => {app: a, open: contains(runningKeys, a.key), pinned: true}),
+    unpinnedRunning.map(a => {app: a, open: true, pinned: false})
+  ]).take(14)
+
+  let cur = wx.ok ? first(wx.out.current_condition ?? []) : null
+  let hr = int(fmtTime(now, "H"))
+  let isNight = hr < 6 || hr >= 21
+
+  component Icon(name, sz = 16, c = #F3F3F3) {
+    Image { src: I + name + ".svg"; size: sz; tint: c }
+  }
+
+  // Настоящий логотип Windows 11: 4 ровных квадрата с фирменным диагональным синим градиентом.
+  component Win11Logo(sz = 21) {
+    Canvas {
+      size: sz
+      let g = sz * 0.075
+      let p = (sz - g) / 2
+      let r = sz * 0.03
+      rect(0, 0, p, p, radius: r, fill: linear(0, 0, sz, sz, [#6DD5FA, #0078D4]))
+      rect(p + g, 0, p, p, radius: r, fill: linear(0, 0, sz, sz, [#6DD5FA, #0078D4]))
+      rect(0, p + g, p, p, radius: r, fill: linear(0, 0, sz, sz, [#6DD5FA, #0078D4]))
+      rect(p + g, p + g, p, p, radius: r, fill: linear(0, 0, sz, sz, [#6DD5FA, #0078D4]))
+    }
+  }
+
+  // Компактная иконка «Мини-приложения» (фоллбэк, пока не загрузилась погода).
+  component WidgetsGlyph(sz = 18) {
+    Canvas {
+      size: sz
+      let g = sz * 0.11
+      let lw = sz * 0.44
+      let rw = sz - lw - g
+      let th = sz * 0.56
+      let bh = sz - th - g
+      rect(0, 0, lw, sz, radius: 2.5, fill: linear(0, 0, lw, sz, [#7FD7FF, #2B9BF0]))
+      rect(lw + g, 0, rw, th, radius: 2, fill: linear(lw + g, 0, sz, th, [#4CC2FF, #167FD9]))
+      rect(lw + g, th + g, rw, bh, radius: 2, fill: linear(lw + g, th + g, sz, sz, [#1C8AE3, #0B5CB5]))
+    }
+  }
+
+  component TaskBtn(a, isOpen, active, pinnedHere) {
+    Box {
+      width: 36
+      height: 40
+      align: center
+      radius: 4
+      // В Windows 11 у активного окна лишь едва заметная светлая подложка.
+      background: active ? alpha(white, 0.065) : transparent
+      border: active ? 0.5 : 0
+      borderColor: alpha(white, 0.05)
+      onTap: {
+        haptic("light")
+        if get(closed, a.key, null) != null { closed = remove(closed, a.key) }
+        open(a.key)
+      }
+      onLongPress: { haptic(); menu = a.key }
+
+      if a.hasIcon {
+        Image { src: a.icon; size: 24; radius: 5; label: a.label }
+      } else {
+        Box {
+          size: 24; radius: 5; align: center; background: #0078D4
+          Text { text: a.initials; font: F; fontSize: 10; color: white; bold: true; align: center }
+        }
+      }
+
+      // Фирменная нижняя полоска Windows 11: 16dp акцентная у активного, 6dp серая у фоновых.
+      if isOpen {
+        Box {
+          width: 36; height: 40; align: bottom; padding: [0, 0, 0, 1]
+          Box { width: active ? 16 : 6; height: 3; radius: 2; background: active ? #4CC2FF : #8E95A0 }
+        }
+      }
+
+      if a.dot {
+        Box { width: 36; height: 40; align: topEnd; padding: 3; Box { size: 7; radius: 4; background: #4CC2FF; border: 1; borderColor: #1F2229 } }
+      }
+
+      // Превью окна + контекстное меню Windows 11 (быстрое закрытие по «×» в правом верхнем углу).
+      Popup {
+        visible: menu == a.key
+        onDismiss: menu = ""
+        position: above
+        width: 256
+        background: #2B2B2B
+        border: 1
+        borderColor: alpha(white, 0.10)
+        radius: 8
+        padding: [5, 5]
+        gap: 2
+
+        // Карточка заголовка окна с кнопкой закрытия «×», как в превью на панели задач Windows 11
+        Row {
+          fill: width
+          gap: 8
+          padding: [8, 6, 4, 6]
+          radius: 5
+          align: center
+          background: alpha(white, 0.04)
+          onTap: {
+            menu = ""
+            haptic("light")
+            if get(closed, a.key, null) != null { closed = remove(closed, a.key) }
+            open(a.key)
+          }
+          if a.hasIcon { Image { src: a.icon; size: 18; radius: 4 } }
+          Column {
+            weight: 1; gap: 0
+            Text { text: a.name; font: F; fontSize: 13; bold: true; maxLines: 1 }
+            Text { text: isOpen ? (pinnedHere ? "Открыто · Закреплено" : "Открыто") : "Закреплено"; font: F; fontSize: 10.5; color: #9E9E9E }
+          }
+          if isOpen {
+            Box {
+              size: 28; radius: 5; align: center; background: alpha(#E81123, 0.85)
+              onTap: {
+                menu = ""
+                haptic()
+                closed = set(closed, a.key, max(a.last ?? 0, now))
+                if a.kind == "linux" {
+                  let proc = replace(a.key, "l:", "")
+                  run("pkill -f ${sh(proc)} 2>/dev/null || true")
+                }
+              }
+              Icon { name: "dismiss"; sz: 13; c: #FFFFFF }
+            }
+          }
+        }
+
+        Spacer { height: 1; fill: width; background: alpha(white, 0.08) }
+
+        if isOpen {
+          Row {
+            fill: width; gap: 11; padding: [10, 8]; radius: 4; align: center
+            onTap: {
+              menu = ""
+              haptic()
+              closed = set(closed, a.key, max(a.last ?? 0, now))
+              if a.kind == "linux" {
+                let proc = replace(a.key, "l:", "")
+                run("pkill -f ${sh(proc)} 2>/dev/null || true")
+              }
+            }
+            Icon { name: "dismiss"; sz: 15; c: #F3F3F3 }
+            Text { text: "Закрыть окно"; font: F; fontSize: 13; weight: 1 }
+          }
+        }
+
+        Row {
+          fill: width; gap: 11; padding: [10, 8]; radius: 4; align: center
+          onTap: {
+            menu = ""
+            haptic("light")
+            taskPins = pinnedHere ? taskPins.filter(k => k != a.key) : flatten([taskPins, [a.key]])
+          }
+          Icon { name: pinnedHere ? "unpin" : "pin"; sz: 15; c: #F3F3F3 }
+          Text { text: pinnedHere ? "Открепить от панели задач" : "Закрепить на панели задач"; font: F; fontSize: 13; weight: 1; maxLines: 1 }
+        }
+
+        if contains(a.actions, "info") {
+          Row {
+            fill: width; gap: 11; padding: [10, 8]; radius: 4; align: center
+            onTap: { menu = ""; appAction("info", a.key) }
+            Icon { name: "info"; sz: 15; c: #D0D0D0 }
+            Text { text: "Остановить / Сведения"; font: F; fontSize: 13; weight: 1; maxLines: 1 }
+          }
+        }
+
+        if contains(a.actions, "pin") {
+          Row {
+            fill: width; gap: 11; padding: [10, 8]; radius: 4; align: center
+            onTap: { menu = ""; appAction("pin", a.key) }
+            Icon { name: "home"; sz: 15; c: #D0D0D0 }
+            Text { text: "На рабочий стол"; font: F; fontSize: 13; weight: 1 }
+          }
+        }
+      }
+    }
+  }
+
+  if s.vertical {
+    Column {
+      width: 52
+      fill: height
+      gap: 4
+      align: center
+      padding: [0, 8]
+      scroll: true
+      frost: 40
+      background: alpha(#1E222B, 0.90)
+      border: 1
+      borderColor: alpha(white, 0.09)
+      radius: 6
+      Box { size: 38; align: center; radius: 4; onTap: { haptic("light"); open("o:start11.owl") }; Win11Logo { sz: 20 } }
+      Box { size: 36; align: center; radius: 4; onTap: { haptic("light"); launcher("page:0") }; WidgetsGlyph { sz: 17 } }
+      for e in shown key e.app.key { TaskBtn { a: e.app; isOpen: e.open; active: e.app.key == topKey; pinnedHere: e.pinned } }
+    }
+  } else {
+    // Настоящая панель задач Windows 11: строгая тёмная акриловая полоса 48 dp,
+    // тонкая верхняя кромка 1 dp, без лишних рамок вокруг кнопок и трея.
+    Box {
+      fill: width
+      height: 48
+      radius: 6
+      clip: true
+      frost: 42
+      background: alpha(#1C2029, 0.90)
+
+      // Только тонкая верхняя световая кромка 1 dp, как на реальной панели задач Windows 11
+      Canvas {
+        fill: true
+        rect(0, 0, width, 1, fill: alpha(white, 0.11))
+      }
+
+      Row {
+        fill: true
+        gap: 2
+        padding: [6, 0, 8, 0]
+        align: center
+
+        // ЛЕВЫЙ КРАЙ: Погода / «Мини-приложения» (точно как в Windows 11)
+        Row {
+          height: 38
+          gap: 4
+          padding: [5, 0, 6, 0]
+          radius: 4
+          align: center
+          onTap: { haptic("light"); launcher("page:0") }
+          if cur != null && screenWidth >= 360 {
+            Text { text: weatherIcon(cur.weatherCode, isNight); font: icon; fontSize: 16; color: #7FD4FF }
+            Text { text: "${cur.temp_C}°"; font: F; fontSize: 12; color: #F2F2F2 }
+          } else {
+            WidgetsGlyph { sz: 17 }
+          }
+        }
+
+        // Кнопка «Пуск» остаётся на месте при прокрутке приложений.
+        Row {
+          weight: 1
+          height: 44
+          align: center
+          justify: center
+          gap: 2
+
+          // Чистый логотип Windows 11 — без рамки и без подложки
+          Box {
+            width: 36; height: 40; align: center; radius: 4
+            onTap: { haptic("light"); open("o:start11.owl") }
+            Win11Logo { sz: 21 }
+          }
+
+          if screenWidth >= 340 && len(shown) <= 3 {
+            for e in shown key e.app.key { TaskBtn { a: e.app; isOpen: e.open; active: e.app.key == topKey; pinnedHere: e.pinned } }
+          } else {
+            Row {
+              weight: 1
+              height: 42
+              scroll: true
+              align: center
+              gap: 2
+              for e in shown key e.app.key { TaskBtn { a: e.app; isOpen: e.open; active: e.app.key == topKey; pinnedHere: e.pinned } }
+            }
+          }
+        }
+
+        // ПРАВЫЙ КРАЙ: Системный трей (без внешней рамки!) + часы с полной датой
+        Row {
+          height: 38
+          gap: 1
+          padding: [2, 0]
+          radius: 4
+          align: center
+          Box {
+            width: 21; height: 34; align: center; radius: 4
+            onTap: { haptic("light"); settings("wifi") }
+            Icon { name: md.airplane ? "airplane" : "wifi"; sz: 14; c: md.wifi == true ? #F3F3F3 : #7D838E }
+          }
+          Box {
+            width: 21; height: 34; align: center; radius: 4
+            onTap: { haptic("light"); volume("toggle") }
+            onLongPress: { haptic(); settings("volume") }
+            Icon { name: vol.muted ? "mute" : "speaker"; sz: 14; c: #F3F3F3 }
+          }
+          Box {
+            width: 21; height: 34; align: center; radius: 4
+            onTap: { haptic("light"); settings("battery") }
+            Icon { name: bat.charging ? "charging" : "battery"; sz: 14; c: bat.charging ? #6CCB5F : (bat.level <= 15 ? #FF8A96 : #F3F3F3) }
+          }
+        }
+
+        // Часы и полная дата dd.MM.yyyy (точно как в русской Windows 11)
+        Column {
+          gap: 0
+          width: 58
+          align: end
+          padding: [2, 4, 0, 4]
+          radius: 4
+          onTap: { haptic("light"); calendar("open") }
+          Text { text: fmtTime(now, "HH:mm"); font: F; fontSize: 11; color: #F5F5F5; align: end; maxLines: 1; fill: width }
+          Text { text: fmtTime(now, "dd.MM.yyyy"); font: F; fontSize: 10; color: #D8DCE2; align: end; maxLines: 1; fill: width }
+        }
+      }
+    }
+  }
+}

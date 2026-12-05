@@ -1,0 +1,457 @@
+face "Мини-приложения" {
+  // Панель «Мини-приложения» (Widgets Board) в стиле Windows 11:
+  // поиск в Интернете, Погода, Календарь, Питание и система, Microsoft To Do, Диспетчер задач.
+  // Сидит слева от рабочего стола (page: 0), открывается свайпом вправо или кнопкой на панели задач.
+  page: 0
+  meta { description: "Windows 11 Widgets Board"; version: "1.0"; license: "MIT"; category: "system"; owl: 29 }
+
+  source now = clock every 30s
+  source wx = http("https://ru.wttr.in/?format=j1") every 30m json status
+  source bat = android.battery
+  source pwr = android.power every 10s
+  source sys = android.system every 10s
+  source net = android.network every 2s
+  source cal = android.calendar
+  source alarm = android.alarm
+  source media = android.media
+
+  state searchText = ""
+  state todoInput = ""
+  state todos = [
+    {id: 1, text: "Открыть «Пуск» свайпом вверх", done: false},
+    {id: 2, text: "Открыть быстрые параметры свайпом вниз", done: false}
+  ] persist
+  state nextId = 10 persist
+  state rxRate = 0
+  state txRate = 0
+
+  on net {
+    if old != null && value.rx >= old.rx && value.uptime > old.uptime {
+      let dt = value.uptime - old.uptime
+      rxRate = (value.rx - old.rx) / dt
+      txRate = (value.tx - old.tx) / dt
+    }
+  }
+
+  let I = "~/.config/omalauncher/win11-icons/"
+  let F = "sans"
+
+  let cur = wx.ok ? first(wx.out.current_condition ?? []) : null
+  let area = wx.ok ? first(wx.out.nearest_area ?? []) : null
+  let city = area != null ? (first(area.areaName ?? []).value ?? "Погода") : "Погода"
+  let days = wx.ok ? (wx.out.weather ?? []).take(3) : []
+  let desc = cur != null ? (first(cur.lang_ru ?? []).value ?? first(cur.weatherDesc ?? []).value ?? "") : ""
+  let hr = int(fmtTime(now, "H"))
+  let isNight = hr < 6 || hr >= 21
+
+  let memPct = sys.memory.total ? clamp(round(sys.memory.used / sys.memory.total * 100), 0, 100) : 0
+  let stoPct = sys.storage.total ? clamp(round(sys.storage.used / sys.storage.total * 100), 0, 100) : 0
+  let events = (cal.events ?? []).take(3)
+  let hasMedia = media.available == true && (media.playing == true || (media.title ?? "") != "")
+
+  background: linear(0, 0, 0, 1, [alpha(#0B1220, 0.72), alpha(#121620, 0.78), alpha(#0A0D14, 0.85)])
+  padding: 0
+
+  component Icon(name, sz = 18, c = foreground) {
+    Image { src: I + name + ".svg"; size: sz; tint: c }
+  }
+
+  Column {
+    fill: true
+    scroll: true
+    gap: 12
+    padding: [14, 14, 14, 18]
+
+    // Верхняя шапка Widgets Board
+    Row {
+      fill: width
+      align: center
+      gap: 10
+      padding: [2, 4, 2, 0]
+      Column {
+        weight: 1
+        gap: 0
+        Text { text: fmtTime(now, "HH:mm"); font: F; fontSize: 28; fontWeight: 600 }
+        Text { text: capitalize(fmtTime(now, "EEEE, d MMMM")); font: F; fontSize: 13; color: #C8D4E6 }
+      }
+      Row {
+        gap: 6
+        align: center
+        padding: [10, 7]
+        radius: 6
+        background: alpha(#202020, 0.82)
+        border: 1
+        borderColor: alpha(white, 0.10)
+        onTap: launcher("page:1")
+        Icon { name: "desktop"; sz: 16; c: accent }
+        Text { text: "Рабочий стол"; font: F; fontSize: 12 }
+      }
+      Box {
+        size: 36; radius: 18; align: center; background: #3D3D3D
+        onTap: launcher("settings")
+        Icon { name: "person"; sz: 19; c: #E0E0E0 }
+      }
+    }
+
+    // Поиск в Интернете (как на панели мини-приложений Windows 11)
+    Row {
+      fill: width
+      height: 42
+      gap: 10
+      padding: [14, 0]
+      align: center
+      radius: 21
+      frost: 30
+      background: alpha(#242424, 0.88)
+      border: 1
+      borderColor: alpha(white, 0.10)
+      Icon { name: "search"; sz: 17; c: accent }
+      Input {
+        weight: 1
+        text: searchText
+        placeholder: "Поиск в Интернете"
+        font: F
+        fontSize: 13.5
+        underline: false
+        clear: true
+        onChange: searchText = value
+        onSubmit: {
+          if trim(value) != "" {
+            url("https://www.bing.com/search?q=" + enc(trim(value)))
+            searchText = ""
+          }
+        }
+      }
+    }
+
+    // 1. Виджет «Погода» (фирменная синяя карточка Windows 11)
+    Column {
+      fill: width
+      gap: 10
+      padding: 16
+      radius: 10
+      background: linear(0, 0, 1, 1, [alpha(#1A4B7C, 0.92), alpha(#102847, 0.94)])
+      border: 1
+      borderColor: alpha(#8FD3FF, 0.22)
+      onTap: refresh()
+
+      Row {
+        fill: width
+        align: center
+        gap: 6
+        Icon { name: "location"; sz: 14; c: #A8DCFF }
+        Text { text: city; font: F; fontSize: 13.5; bold: true; weight: 1; maxLines: 1 }
+
+      }
+
+      if cur != null {
+        Row {
+          fill: width
+          align: center
+          gap: 14
+          Text { text: weatherIcon(cur.weatherCode, isNight); font: icon; fontSize: 44; color: #FCE100 }
+          Column {
+            weight: 1
+            gap: 0
+            Text { text: "${cur.temp_C}°C"; font: F; fontSize: 34; fontWeight: 600 }
+            Text { text: desc; font: F; fontSize: 13; color: #DCEEFF; maxLines: 1 }
+          }
+          Column {
+            align: end
+            gap: 2
+            Text { text: "Ощущается ${cur.FeelsLikeC}°"; font: F; fontSize: 11.5; color: #C2DDF5 }
+            Text { text: "Ветер ${cur.windspeedKmph} км/ч"; font: F; fontSize: 11.5; color: #C2DDF5 }
+            Text { text: "Влажность ${cur.humidity}%"; font: F; fontSize: 11.5; color: #C2DDF5 }
+          }
+        }
+        if len(days) > 0 {
+          Spacer { height: 1; fill: width; background: alpha(white, 0.12) }
+          Row {
+            fill: width
+            gap: 6
+            for d, idx in days {
+              Column {
+                weight: 1
+                align: center
+                gap: 2
+                padding: [4, 4]
+                radius: 6
+                background: idx == 0 ? alpha(white, 0.10) : transparent
+                let t = parseTime(d.date, "yyyy-MM-dd")
+                Text { text: idx == 0 ? "Сегодня" : capitalize(fmtTime(t, "EEE")); font: F; fontSize: 11; color: #D4E8FA; align: center }
+                Text { text: "${d.maxtempC}° / ${d.mintempC}°"; font: F; fontSize: 12; bold: true; align: center }
+              }
+            }
+          }
+        }
+      } else {
+        Row {
+          fill: width; align: center; gap: 10; padding: [4, 6]
+          Icon { name: "cloud"; sz: 26; c: #A8DCFF }
+          Text { text: wx == null ? "Загрузка погоды…" : "Нет связи с сервисом погоды"; font: F; fontSize: 13; color: #C8DEF2 }
+        }
+      }
+    }
+
+    // 2. Две карточки в ряд: Календарь + Батарея
+    Row {
+      fill: width
+      gap: 10
+
+      // Календарь
+      Column {
+        weight: 1
+        height: 136
+        gap: 8
+        padding: 14
+        radius: 10
+        frost: 30
+        background: alpha(#202020, 0.86)
+        border: 1
+        borderColor: alpha(white, 0.09)
+        onTap: calendar("open")
+
+        Row {
+          fill: width; align: center; gap: 6
+          Icon { name: "calendar"; sz: 15; c: accent }
+          Text { text: "Календарь"; font: F; fontSize: 13; bold: true; weight: 1 }
+        }
+        if !cal.granted {
+          Column {
+            fill: width; gap: 8; padding: [0, 4]
+            Text { text: "Показать события на ближайшие дни"; font: F; fontSize: 11.5; color: muted }
+            Text {
+              text: "Подключить"
+              font: F; fontSize: 12; color: #000000; align: center
+              padding: [10, 5]; radius: 4; background: accent
+              onTap: calendar("request")
+            }
+          }
+        } else if len(events) == 0 {
+          Text { text: "Ближайших событий нет"; font: F; fontSize: 12; color: muted }
+        } else {
+          for e in events key e.id {
+            Row {
+              fill: width; gap: 6; align: center
+              onTap: calendar("open", e)
+              Box { width: 3; height: 24; radius: 2; background: e.color ?? accent }
+              Column {
+                weight: 1; gap: 0
+                Text { text: e.title != "" ? e.title : "(Без названия)"; font: F; fontSize: 12; maxLines: 1 }
+                Text { text: e.allDay ? fmtTime(e.start, "d MMM") : fmtTime(e.start, "d MMM, HH:mm"); font: F; fontSize: 10.5; color: muted }
+              }
+            }
+          }
+        }
+        if alarm.set == true {
+          Row {
+            fill: width; gap: 5; align: center; padding: [0, 2, 0, 0]
+            Icon { name: "clock"; sz: 12; c: accent }
+            Text { text: fmtTime(alarm.time, "EEE HH:mm"); font: F; fontSize: 11; color: dark_foreground }
+          }
+        }
+      }
+
+      // Батарея и питание
+      Column {
+        weight: 1
+        height: 136
+        gap: 8
+        padding: 14
+        radius: 10
+        frost: 30
+        background: alpha(#202020, 0.86)
+        border: 1
+        borderColor: alpha(white, 0.09)
+        onTap: settings("battery")
+
+        Row {
+          fill: width; align: center; gap: 6
+          Icon { name: bat.charging ? "charging" : "battery"; sz: 15; c: bat.charging ? green : accent }
+          Text { text: "Питание"; font: F; fontSize: 13; bold: true; weight: 1 }
+        }
+        Row {
+          fill: width; align: center; gap: 10
+          Box {
+            size: 54; align: center
+            Ring { value: (bat.level ?? 0) / 100; size: 54; thickness: 5; color: bat.charging ? green : (bat.level <= 20 ? red : accent); track: alpha(white, 0.14) }
+            Text { text: "${bat.level}%"; font: F; fontSize: 13; bold: true; align: center }
+          }
+          Column {
+            weight: 1; gap: 2
+            Text { text: bat.charging ? "Зарядка" : "От батареи"; font: F; fontSize: 12.5; bold: true; maxLines: 1 }
+            if bat.temp != null { Text { text: "${round(bat.temp, 1)} °C"; font: F; fontSize: 11.5; color: muted } }
+            if pwr.watts != null { Text { text: "${round(abs(pwr.watts), 1)} Вт"; font: F; fontSize: 11.5; color: muted } }
+          }
+        }
+      }
+    }
+
+    // 3. Медиа-карточка (когда играет музыка)
+    if hasMedia {
+      Row {
+        fill: width
+        gap: 12
+        padding: 14
+        radius: 10
+        align: center
+        frost: 30
+        background: alpha(#202020, 0.86)
+        border: 1
+        borderColor: alpha(white, 0.09)
+        onTap: media("open")
+        if media.art != null {
+          Image { src: media.art; size: 46; radius: 6; fit: cover }
+        } else {
+          Box { size: 46; radius: 6; align: center; background: alpha(white, 0.07); Icon { name: "music"; sz: 20; c: accent } }
+        }
+        Column {
+          weight: 1; gap: 1
+          Text { text: media.title ?? "Музыка"; font: F; fontSize: 13.5; bold: true; maxLines: 1 }
+          Text { text: media.artist ?? (media.app ?? ""); font: F; fontSize: 12; color: muted; maxLines: 1 }
+        }
+        Box { size: 32; radius: 5; align: center; onTap: { haptic(); media("previous") }; Icon { name: "prev"; sz: 15 } }
+        Box { size: 34; radius: 6; align: center; background: alpha(white, 0.08); onTap: { haptic(); media("toggle") }; Icon { name: media.playing ? "pause" : "play"; sz: 16 } }
+        Box { size: 32; radius: 5; align: center; onTap: { haptic(); media("next") }; Icon { name: "next"; sz: 15 } }
+      }
+    }
+
+    // 4. Microsoft To Do (список задач)
+    Column {
+      fill: width
+      gap: 8
+      padding: 14
+      radius: 10
+      frost: 30
+      background: alpha(#202020, 0.86)
+      border: 1
+      borderColor: alpha(white, 0.09)
+
+      Row {
+        fill: width; align: center; gap: 8
+        Icon { name: "edit"; sz: 16; c: accent }
+        Text { text: "Задачи"; font: F; fontSize: 14; bold: true; weight: 1 }
+        if count(todos, t => t.done) > 0 {
+          Text {
+            text: "Убрать выполн."
+            font: F; fontSize: 11; color: accent
+            padding: [8, 3]; radius: 4; background: alpha(white, 0.06)
+            onTap: { haptic("light"); todos = todos.filter(t => !t.done) }
+          }
+        }
+        Text { text: "${count(todos, t => !t.done)} активн."; font: F; fontSize: 11.5; color: muted }
+      }
+
+      Row {
+        fill: width
+        height: 36
+        gap: 8
+        padding: [10, 0]
+        align: center
+        radius: 6
+        background: alpha(white, 0.05)
+        border: 1
+        borderColor: alpha(white, 0.08)
+        Icon { name: "add"; sz: 15; c: accent }
+        Input {
+          weight: 1
+          text: todoInput
+          placeholder: "Добавить задачу…"
+          font: F
+          fontSize: 13
+          underline: false
+          clear: true
+          onChange: todoInput = value
+          onSubmit: {
+            let txt = trim(value)
+            if txt != "" {
+              todos = flatten([[{id: nextId, text: txt, done: false}], todos])
+              nextId = nextId + 1
+              todoInput = ""
+            }
+          }
+        }
+      }
+
+      for t, i in todos.take(8) key t.id {
+        Row {
+          fill: width
+          gap: 10
+          padding: [6, 5]
+          radius: 5
+          align: center
+          background: alpha(white, 0.03)
+          Box {
+            size: 18; radius: 9; align: center
+            background: t.done ? accent : transparent
+            border: 1.5; borderColor: t.done ? accent : muted
+            onTap: { haptic(); todos = set(todos, i, merge(t, {done: !t.done})) }
+            if t.done { Text { text: "✓"; font: F; fontSize: 11; bold: true; color: #000000; align: center } }
+          }
+          Text {
+            text: t.text; font: F; fontSize: 13; weight: 1; maxLines: 2
+            color: t.done ? muted : foreground
+            onTap: { haptic(); todos = set(todos, i, merge(t, {done: !t.done})) }
+          }
+          Box {
+            size: 24; radius: 4; align: center
+            onTap: { haptic(); todos = remove(todos, i) }
+            Icon { name: "dismiss"; sz: 12; c: muted }
+          }
+        }
+      }
+    }
+
+    // 5. Диспетчер задач (ОЗУ, Хранилище, Сеть)
+    Column {
+      fill: width
+      gap: 10
+      padding: 14
+      radius: 10
+      frost: 30
+      background: alpha(#202020, 0.86)
+      border: 1
+      borderColor: alpha(white, 0.09)
+
+      Row {
+        fill: width; align: center; gap: 8
+        Icon { name: "terminal"; sz: 16; c: accent }
+        Text { text: "Производительность"; font: F; fontSize: 14; bold: true; weight: 1 }
+        Text {
+          text: "Диспетчер"
+          font: F; fontSize: 11.5; color: foreground
+          padding: [9, 4]; radius: 4; background: alpha(white, 0.07); border: 1; borderColor: alpha(white, 0.08)
+          onTap: terminal("btop")
+        }
+      }
+
+      Column {
+        fill: width; gap: 4
+        Row {
+          fill: width
+          Text { text: "Память (ОЗУ)"; font: F; fontSize: 12; color: dark_foreground; weight: 1 }
+          Text { text: "${fmtBytes(sys.memory.used)} / ${fmtBytes(sys.memory.total)} (${memPct}%)"; font: F; fontSize: 11.5; color: muted }
+        }
+        Progress { value: memPct; max: 100; fill: width; height: 5; radius: 3; color: accent; track: alpha(white, 0.14) }
+      }
+
+      Column {
+        fill: width; gap: 4
+        Row {
+          fill: width
+          Text { text: "Диск"; font: F; fontSize: 12; color: dark_foreground; weight: 1 }
+          Text { text: "${fmtBytes(sys.storage.used)} / ${fmtBytes(sys.storage.total)} (${stoPct}%)"; font: F; fontSize: 11.5; color: muted }
+        }
+        Progress { value: stoPct; max: 100; fill: width; height: 5; radius: 3; color: #6CCB5F; track: alpha(white, 0.14) }
+      }
+
+      Row {
+        fill: width; gap: 12; padding: [0, 2, 0, 0]
+        Text { text: "↓ ${fmtBytes(rxRate)}/с  ↑ ${fmtBytes(txRate)}/с"; font: F; fontSize: 11.5; color: muted; weight: 1 }
+        Text { text: "${sys.cpu.cores ?? "?"} ядер · ${sys.display.hz ?? "?"} Гц"; font: F; fontSize: 11.5; color: muted }
+      }
+    }
+
+    Spacer { height: screenInset }
+  }
+}

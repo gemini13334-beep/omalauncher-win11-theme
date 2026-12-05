@@ -1,0 +1,52 @@
+# Windows 11 style for omalauncher.
+
+version = 1
+theme = "windows-11"
+font = "sans"
+
+[home]
+app-tiles = false
+recent-apps = true
+empty-page-left = false
+empty-page-right = false
+home-page = 1
+columns = 5
+
+[widgets]
+gaps-in = 6
+gaps-out = 4
+opacity = 0.88
+frost = true
+border-width = 1
+border = "#2E3138"
+border-focused = "#4CC2FF"
+
+[screens]
+gaps-out = 8
+border-width = 1
+
+[keybar]
+gaps-out = 8
+border-width = 1
+
+[corners]
+scale = 1
+
+[status-bar]
+shown = true
+framed = false
+
+[navigation-bar]
+framed = true
+background = "#0D121D"
+opacity = 0.88
+border = "#2E3A50"
+border-width = 0
+
+[terminal]
+built-in = true
+font = "JetBrains Mono"
+
+[gestures]
+swipe-up = "none"
+swipe-down = "win11-panel.owl"
